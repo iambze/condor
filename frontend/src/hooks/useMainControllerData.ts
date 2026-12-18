@@ -179,6 +179,7 @@ export function useMainControllerData(
     const all = [
       ...(positionsData.executor_positions ?? []),
       ...(positionsData.bot_positions ?? []),
+      ...(positionsData.exchange_positions ?? []),
     ];
     // A position is named however its executor is, and an executor found by pool
     // may spell the market a third way neither `pair` nor `altPair` predicted --

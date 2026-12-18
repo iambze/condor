@@ -550,7 +550,11 @@ const ROUTES: {
         "consolidated-positions",
       ]);
       const positions: ConsolidatedPosition[] = held
-        ? [...(held.executor_positions ?? []), ...(held.bot_positions ?? [])]
+        ? [
+            ...(held.executor_positions ?? []),
+            ...(held.bot_positions ?? []),
+            ...(held.exchange_positions ?? []),
+          ]
         : [];
       // Nothing fetched yet is a blank screen: naming the tab and the currency
       // of numbers that are not there would describe a page the user cannot
