@@ -46,6 +46,7 @@ function sideStyle(side: string): { label: string; color: string; bg: string } |
 /** Which executors or which bot put this hold on — the only attribution the API gives. */
 function sourceLabel(pos: ConsolidatedPosition): string {
   if (pos.source === "bot") return pos.source_name || pos.controller_id || "bot";
+  if (pos.source === "exchange") return "Exchange";
   const n = pos.executor_count ?? 0;
   return `${n} executor${n === 1 ? "" : "s"}`;
 }
