@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { useMarketFromUrl } from "@/hooks/useMarketFromUrl";
 import {
   ArrowLeft,
   ArrowUpDown,
@@ -169,23 +170,9 @@ export function CreateExecutor() {
   // for a *persisted* gateway network (that one just resets to a CLOB venue).
   const urlConnectorRef = useRef<string | null>(null);
 
-  // Apply connector/pair from URL params (e.g. from Executors detail panel)
-  useEffect(() => {
-    const urlConnector = searchParams.get("connector");
-    urlConnectorRef.current = urlConnector;
-    const urlPair = searchParams.get("pair");
-    if (urlConnector) {
-      gridDispatch({ type: "SET_CONNECTOR", value: urlConnector });
-      searchParams.delete("connector");
-    }
-    if (urlPair) {
-      gridDispatch({ type: "SET_PAIR", value: urlPair });
-      searchParams.delete("pair");
-    }
-    if (urlConnector || urlPair) {
-      setSearchParams(searchParams, { replace: true });
-    }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Apply connector/pair from URL params (e.g. from Executors detail panel, or
+  // an Open orders row on another market — a link from this very page).
+  useMarketFromUrl(searchParams, setSearchParams, gridDispatch, urlConnectorRef);
 
   const [successInfo, setSuccessInfo] = useState<{ id: string; type: ExecutorType; connector: string; pair: string } | null>(null);
   const [rightPanel, setRightPanel] = useState<"config" | "depth">("config");
