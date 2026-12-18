@@ -186,26 +186,31 @@ async def get_portfolio_history(
         logger.debug("Portfolio history keys: %s", list(history.keys()))
 
     entries, keyed = _extract_snapshot_entries(history)
+    max_gap = _forward_fill_max_gap(interval)
 
-    # Forward-fill: track per-connector totals so missing exchanges
-    # carry forward their last known value instead of dropping to 0.
+    # Forward-fill: track per-connector totals so a connector missing from one
+    # snapshot (an exchange that did not answer) carries its last known value
+    # instead of dropping to 0 — but only for ``max_gap``. A connector absent
+    # for longer was removed, and carrying it forever kept deleted (testnet)
+    # accounts in every later point.
     points: list[PortfolioHistoryPoint] = []
-    prev_connector_totals: dict[str, float] = {}
+    last_seen: dict[str, tuple[float, float]] = {}
     for ts, snapshot in entries:
+        state = _snapshot_state(snapshot, keyed)
+        # The headline total drops the Hyperliquid unified-account duplicate;
+        # the history must count the same thing or its change is inflated.
+        state, unified = dedupe_unified_accounts(state)
         total = (
-            0 if keyed else snapshot.get("total_value", snapshot.get("total_usd", 0))
+            0
+            if keyed or unified
+            else snapshot.get("total_value", snapshot.get("total_usd", 0))
         )
         if total == 0:
             # Sum token values from nested structure
             # API returns {timestamp, state: {account: {connector: [balances]}}}
-            cur_totals = _extract_connector_totals(_snapshot_state(snapshot, keyed))
-            if cur_totals and prev_connector_totals:
-                # Forward-fill: for connectors seen before but missing now, use previous value
-                for key, prev_val in prev_connector_totals.items():
-                    if key not in cur_totals:
-                        cur_totals[key] = prev_val
+            cur_totals = _extract_connector_totals(state)
             if cur_totals:
-                prev_connector_totals = cur_totals
+                _forward_fill(cur_totals, last_seen, ts, max_gap)
             total = sum(cur_totals.values())
         if keyed and total <= 0:
             # Dict-keyed payloads historically drop zero-total points
@@ -216,11 +221,46 @@ async def get_portfolio_history(
 
     top_tokens: list[str] = []
     if breakdown and points:
-        top_tokens = _build_token_breakdown(entries, keyed, points)
+        top_tokens = _build_token_breakdown(entries, keyed, points, max_gap)
 
     return PortfolioHistoryResponse(
         server=name, points=points, interval=interval, top_tokens=top_tokens
     )
+
+
+_INTERVAL_SECONDS = {"m": 60, "h": 3600, "d": 86400}
+
+# How many sampling intervals a missing connector/token keeps its last value.
+FORWARD_FILL_MAX_INTERVALS = 3
+
+
+def _forward_fill_max_gap(interval: str) -> float:
+    """Seconds a missing series is carried forward: 3 intervals, at least 1h."""
+    try:
+        seconds = int(interval[:-1]) * _INTERVAL_SECONDS[interval[-1]]
+    except (KeyError, ValueError, IndexError):
+        return 3600.0
+    return max(3600.0, FORWARD_FILL_MAX_INTERVALS * seconds)
+
+
+def _forward_fill(
+    current: dict[str, float],
+    last_seen: dict[str, tuple[float, float]],
+    ts: float,
+    max_gap: float,
+) -> None:
+    """Fill ``current`` with recently seen series it lacks; record what it has.
+
+    ``last_seen`` maps a series to (timestamp it was last *reported*, value).
+    Filled values are not recorded as seen, so a series that stops being
+    reported ages out ``max_gap`` seconds after its last real report.
+    """
+    reported = set(current)
+    for key, (seen_ts, value) in last_seen.items():
+        if key not in reported and ts - seen_ts <= max_gap:
+            current[key] = value
+    for key in reported:
+        last_seen[key] = (ts, current[key])
 
 
 _SNAPSHOT_LIST_KEYS = ("data", "snapshots", "history", "points", "results")
@@ -273,24 +313,22 @@ def _build_token_breakdown(
     entries: list[tuple[float, Any]],
     keyed: bool,
     points: list[PortfolioHistoryPoint],
+    max_gap: float,
 ) -> list[str]:
     """Populate each point's per-token values, collapsing beyond the top 8 into "Other".
 
     Mutates ``point.tokens`` in place and returns the top token names.
     """
-    # Build token values per timestamp (with forward-fill for missing exchanges)
+    # Build token values per timestamp (with a bounded forward-fill for
+    # missing exchanges, as for the totals)
     ts_token_map: dict[float, dict[str, float]] = {}
-    prev_token_vals: dict[str, float] = {}
+    last_seen: dict[str, tuple[float, float]] = {}
     for ts, snapshot in entries:
-        token_vals = _extract_token_values(_snapshot_state(snapshot, keyed))
+        state, _ = dedupe_unified_accounts(_snapshot_state(snapshot, keyed))
+        token_vals = _extract_token_values(state)
         if not token_vals:
             continue
-        # Forward-fill: tokens present before but missing now keep previous value
-        if prev_token_vals:
-            for tk, tv in prev_token_vals.items():
-                if tk not in token_vals:
-                    token_vals[tk] = tv
-        prev_token_vals = token_vals
+        _forward_fill(token_vals, last_seen, ts, max_gap)
         ts_token_map[ts] = token_vals
 
     if not ts_token_map:
