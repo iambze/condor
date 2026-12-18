@@ -1,6 +1,6 @@
 /**
  * The trade pane's Open orders tab: a limit entry resting on the exchange has
- * no row anywhere else until it fills, so the tab lists every open order on the
+ * no row anywhere else until it fills, so the tab lists every open order on every
  * connector — the market on screen first, other markets as links to theirs.
  *
  * @vitest-environment jsdom
@@ -66,7 +66,7 @@ async function waitFor(check: () => boolean) {
   }
 }
 
-async function mount(pair: string) {
+async function mount(pair: string, connector = "hyperliquid_perpetual") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root.render(
@@ -77,9 +77,9 @@ async function mount(pair: string) {
               executors={[]}
               positions={[]}
               isLoadingPositions={false}
-              connector="hyperliquid_perpetual"
+              connector={connector}
               pair={pair}
-              isSpot={false}
+              isSpot={connector === "hyperliquid"}
             />
           </ServerContext.Provider>
         </QueryClientProvider>
@@ -123,15 +123,29 @@ describe("sortActiveOrders", () => {
     );
     expect(rows.map((o) => o.order_id)).toEqual(["here", "new-other", "old-other"]);
   });
+
+  it("ranks the connector on screen ahead of other connectors", () => {
+    const rows = sortActiveOrders(
+      [
+        order({ order_id: "spot-new", connector_name: "hyperliquid", trading_pair: "HYPE-USDC", created_at: "2026-12-18T12:00:00Z" }),
+        order({ order_id: "perp-other", trading_pair: "VVV-USD", created_at: "2026-12-18T10:00:00Z" }),
+        order({ order_id: "perp-here", trading_pair: "BTC-USD", created_at: "2026-12-18T09:00:00Z" }),
+        order({ order_id: "spot-same-pair", connector_name: "hyperliquid", trading_pair: "BTC-USD", created_at: "2026-12-18T11:00:00Z" }),
+      ],
+      "BTC-USD",
+      "hyperliquid_perpetual",
+    );
+    expect(rows.map((o) => o.order_id)).toEqual(["perp-here", "perp-other", "spot-new", "spot-same-pair"]);
+  });
 });
 
 describe("TradeBottomPane open orders tab", () => {
-  it("asks for the connector's orders and counts them on the tab", async () => {
+  it("asks for every connector's orders and counts them on the tab", async () => {
     getActiveOrders.mockResolvedValue({ orders: [order({})] });
     await mount("BTC-USD");
     await waitFor(() => !!tab("Open orders").textContent?.includes("(1)"));
 
-    expect(getActiveOrders).toHaveBeenCalledWith("prod", "hyperliquid_perpetual");
+    expect(getActiveOrders).toHaveBeenCalledWith("prod");
     expect(tab("Open orders").textContent).toContain("(1)");
   });
 
@@ -148,13 +162,25 @@ describe("TradeBottomPane open orders tab", () => {
     expect(document.body.textContent).toContain("LIMIT");
   });
 
+  it("shows a perp order while the page is on the spot connector", async () => {
+    getActiveOrders.mockResolvedValue({ orders: [order({ trading_pair: "BTC-USD" })] });
+    await mount("BTC-USD", "hyperliquid");
+    await waitFor(() => !!tab("Open orders").textContent?.includes("(1)"));
+    await act(async () => tab("Open orders").click());
+    await flush();
+
+    const link = [...document.querySelectorAll("a")].find((a) => a.textContent === "BTC-USD");
+    expect(link?.getAttribute("href")).toBe("/trade?connector=hyperliquid_perpetual&pair=BTC-USD");
+    expect(document.body.textContent).toContain("hyperliquid_perpetual");
+  });
+
   it("says so when there is nothing resting", async () => {
     getActiveOrders.mockResolvedValue({ orders: [] });
     await mount("BTC-USD");
     await act(async () => tab("Open orders").click());
     await flush();
 
-    expect(document.body.textContent).toContain("No open orders on this connector");
+    expect(document.body.textContent).toContain("No open orders");
   });
 
   it("tells an API failure apart from an empty book", async () => {
