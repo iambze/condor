@@ -209,3 +209,55 @@ async def get_consolidated_positions(
         "bot_positions": bot_positions,
         "exchange_positions": exchange_positions,
     }
+
+
+def _normalize_order(order: dict) -> dict:
+    """One open order in the shape the dashboard reads."""
+
+    def _num(value) -> float:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return 0.0
+
+    return {
+        "order_id": str(order.get("order_id") or ""),
+        "exchange_order_id": order.get("exchange_order_id"),
+        "account_name": order.get("account_name") or "",
+        "connector_name": order.get("connector_name") or "",
+        "trading_pair": order.get("trading_pair") or "",
+        "trade_type": str(order.get("trade_type") or "").upper(),
+        "order_type": str(order.get("order_type") or "").upper(),
+        "amount": _num(order.get("amount")),
+        "filled_amount": _num(order.get("filled_amount")),
+        "price": _num(order.get("price")),
+        "status": order.get("status") or "",
+        "created_at": order.get("created_at"),
+    }
+
+
+@router.get("/servers/{name}/orders/active")
+async def get_active_orders(
+    name: str,
+    connector: str | None = None,
+    user: WebUser = Depends(require_server_access),
+):
+    """Orders resting on the exchange right now, across every account.
+
+    An executor's limit entry is an order before it is a position, and nothing
+    else on the dashboard shows it while it waits to fill.
+    """
+    try:
+        client = await get_config_manager().get_client(name)
+        result = await client.trading.get_active_orders(
+            connector_names=[connector] if connector else None,
+            limit=200,
+        )
+    except Exception as e:
+        logger.warning("Failed to fetch active orders from '%s': %s", name, e)
+        return {"orders": [], "error": "unavailable"}
+
+    rows = result.get("data", []) if isinstance(result, dict) else result
+    if not isinstance(rows, list):
+        rows = []
+    return {"orders": [_normalize_order(o) for o in rows if isinstance(o, dict)]}
