@@ -8,7 +8,7 @@ import {
 } from "@/components/dex/lp-position";
 import { api, type ExecutorInfo } from "@/lib/api";
 import { computeMultiOverlays } from "@/lib/executor-overlays";
-import { executorsQuery } from "@/lib/queryClient";
+import { EXECUTORS_REFETCH_MS, executorsQuery } from "@/lib/queryClient";
 
 /** The pool an executor traded in, from wherever it records one. */
 function executorPool(ex: ExecutorInfo): string {
@@ -72,7 +72,11 @@ export function useMainControllerData(
     queryFn: () => api.getExecutors(server!, { trading_pair: pair }),
     enabled: !!server && !!pair,
     staleTime: 30_000, // REST fetch valid for 30s, WS pushes override instantly
-    refetchOnWindowFocus: false,
+    // The socket is the update path, but it drops when the tab is hidden or the
+    // connection blips, and nothing re-fed this key until a reload: the market's
+    // list sat frozen. REST is the net underneath, at the shared cadence.
+    refetchInterval: EXECUTORS_REFETCH_MS,
+    refetchOnWindowFocus: true,
   });
 
   // Same query under the market's other name. The WS bridge refreshes every
@@ -84,7 +88,8 @@ export function useMainControllerData(
     queryFn: () => api.getExecutors(server!, { trading_pair: altPair }),
     enabled: !!server && wantsAlt,
     staleTime: 30_000,
-    refetchOnWindowFocus: false,
+    refetchInterval: EXECUTORS_REFETCH_MS,
+    refetchOnWindowFocus: true,
   });
 
   /**

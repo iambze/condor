@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronUp, ChevronDown, Loader2, Square, Trash2, Wallet, Clock, ArrowUpDown, ArrowUp, ArrowDown, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { api, type ExecutorInfo, type ConsolidatedPosition } from "@/lib/api";
+import { ACTIVE_ORDERS_REFETCH_MS, sortActiveOrders } from "@/lib/activeOrders";
 import { useServer } from "@/hooks/useServer";
 import { usePairBalances } from "@/hooks/usePairBalances";
 import { useRates } from "@/hooks/useRates";
@@ -262,7 +263,22 @@ export function TradeBottomPane({
   const [expanded, setExpanded] = useState(() => {
     try { return localStorage.getItem(TRADE_BOTTOM_PANE_KEY) !== "0"; } catch { return true; }
   });
-  const [tab, setTab] = useState<"executors" | "positions">("executors");
+  const [tab, setTab] = useState<"executors" | "positions" | "orders">("executors");
+
+  // Every order resting on this connector, not just this pair's: an executor's
+  // limit entry is invisible everywhere else until it fills, and on a small
+  // account the one live order is often on another market.
+  const { data: ordersData, isLoading: isLoadingOrders } = useQuery({
+    queryKey: ["active-orders", server, connector],
+    queryFn: () => api.getActiveOrders(server!, connector),
+    enabled: !!server && !!connector,
+    refetchInterval: ACTIVE_ORDERS_REFETCH_MS,
+    staleTime: ACTIVE_ORDERS_REFETCH_MS / 2,
+  });
+  const openOrders = useMemo(
+    () => sortActiveOrders(ordersData?.orders ?? [], pair),
+    [ordersData, pair],
+  );
   const [stoppingIds, setStoppingIds] = useState<Set<string>>(new Set());
   const [confirmStopId, setConfirmStopId] = useState<string | null>(null);
   const [keepPosition, setKeepPosition] = useState(false);
@@ -313,6 +329,7 @@ export function TradeBottomPane({
       queryClient.invalidateQueries({ queryKey: executorsQuery(server).prefix });
       queryClient.invalidateQueries({ queryKey: ["dex-lp-executors", server] });
       queryClient.invalidateQueries({ queryKey: ["executors-infinite", server] });
+      queryClient.invalidateQueries({ queryKey: ["active-orders", server] });
     },
   });
 
@@ -503,6 +520,17 @@ export function TradeBottomPane({
               Positions ({positions.length})
               {isLoadingPositions && <Loader2 className="ml-1 inline h-3 w-3 animate-spin" />}
             </button>
+            <button
+              onClick={() => setTab("orders")}
+              className={`flex-1 px-3 py-1.5 text-[11px] font-medium transition-colors ${
+                tab === "orders"
+                  ? "border-b-2 border-[var(--color-primary)] text-[var(--color-primary)]"
+                  : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+              }`}
+            >
+              Open orders ({openOrders.length})
+              {isLoadingOrders && <Loader2 className="ml-1 inline h-3 w-3 animate-spin" />}
+            </button>
             {/* This pane is the slice for one market or pool; Activity is where
                 every executor and position lives, with history and PnL — so the
                 door to it sits beside the tabs that show the slice. */}
@@ -649,6 +677,60 @@ export function TradeBottomPane({
                   )}
                 </tbody>
               </table>
+            )}
+
+            {tab === "orders" && (
+              openOrders.length === 0 ? (
+                <p className="py-3 text-center text-[var(--color-text-muted)]">
+                  {ordersData?.error ? "Could not read open orders from the API" : "No open orders on this connector"}
+                </p>
+              ) : (
+                <table className="w-full text-[11px]">
+                  <thead className="sticky top-0 bg-[var(--color-surface)] z-[1]">
+                    <tr className="border-b border-[var(--color-border)] text-left text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
+                      <th className="px-3 py-1.5 font-medium">Pair</th>
+                      <th className="px-3 py-1.5 font-medium">Side</th>
+                      <th className="px-3 py-1.5 font-medium">Type</th>
+                      <th className="px-3 py-1.5 font-medium text-right">Price</th>
+                      <th className="px-3 py-1.5 font-medium text-right">Filled / Amount</th>
+                      <th className="px-3 py-1.5 font-medium text-right">Value</th>
+                      <th className="px-3 py-1.5 font-medium text-right">Age</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {openOrders.map((o) => {
+                      const isBuy = o.trade_type === "BUY";
+                      const created = o.created_at ? Date.parse(o.created_at) / 1000 : 0;
+                      return (
+                        <tr key={o.order_id} className="border-b border-[var(--color-border)]/40">
+                          <td className="px-3 py-1.5">
+                            {o.trading_pair === pair ? (
+                              <span className="text-[var(--color-text)]">{o.trading_pair}</span>
+                            ) : (
+                              <Link
+                                to={`/trade?connector=${encodeURIComponent(o.connector_name)}&pair=${encodeURIComponent(o.trading_pair)}`}
+                                className="text-[var(--color-primary)] hover:underline"
+                              >
+                                {o.trading_pair}
+                              </Link>
+                            )}
+                          </td>
+                          <td className={`px-3 py-1.5 font-medium ${isBuy ? "text-[var(--color-green)]" : "text-[var(--color-red)]"}`}>
+                            {o.trade_type || "—"}
+                          </td>
+                          <td className="px-3 py-1.5 text-[var(--color-text-muted)]">{o.order_type || "—"}</td>
+                          <td className="px-3 py-1.5 text-right font-mono">{formatPriceSig(o.price)}</td>
+                          <td className="px-3 py-1.5 text-right font-mono">
+                            {o.filled_amount} / {o.amount}
+                          </td>
+                          <td className="px-3 py-1.5 text-right font-mono">{fmtAmt(o.amount * o.price)}</td>
+                          <td className="px-3 py-1.5 text-right text-[var(--color-text-muted)]">{formatAge(created)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )
             )}
 
             {tab === "positions" && (
