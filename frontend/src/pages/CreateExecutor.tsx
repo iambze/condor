@@ -662,7 +662,7 @@ export function CreateExecutor() {
       setSuccessInfo({ id: data.executor_id, type: executorType, connector, pair });
       // Invalidate executor queries so the new one appears immediately
       queryClient.invalidateQueries({
-        queryKey: executorsQuery(server, { controllerId: "main", pair }).queryKey,
+        queryKey: executorsQuery(server, { pair }).queryKey,
       });
       queryClient.invalidateQueries({ queryKey: ["consolidated-positions", server] });
       // Auto-select the new executor in the bottom pane
