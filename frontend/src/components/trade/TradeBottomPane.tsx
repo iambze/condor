@@ -41,6 +41,19 @@ interface TradeBottomPaneProps {
   quoteSymbol?: string;
   selectedExecutorId?: string | null;
   onExecutorSelect?: (executor: ExecutorInfo | null) => void;
+  /**
+   * Running executors and open positions on the *other* markets. Listed under
+   * the market's own rows as links to their market, so a trade an agent opened
+   * elsewhere is never invisible from the Trade page. Optional: the DEX pool
+   * workspace shares this pane and has no use for them.
+   */
+  elsewhereExecutors?: ExecutorInfo[];
+  elsewherePositions?: ConsolidatedPosition[];
+}
+
+/** Link to a market's own Trade page. */
+function marketHref(connector: string, pair: string): string {
+  return `/trade?connector=${encodeURIComponent(connector)}&pair=${encodeURIComponent(pair)}`;
 }
 
 const STRATEGY_LABELS: Record<string, string> = {
@@ -256,6 +269,8 @@ export function TradeBottomPane({
   quoteSymbol,
   selectedExecutorId,
   onExecutorSelect,
+  elsewhereExecutors = [],
+  elsewherePositions = [],
 }: TradeBottomPaneProps) {
   const { server } = useServer();
   const queryClient = useQueryClient();
@@ -507,7 +522,8 @@ export function TradeBottomPane({
                   : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
               }`}
             >
-              Executors ({executors.length})
+              Executors ({executors.length}
+              {elsewhereExecutors.length > 0 && ` + ${elsewhereExecutors.length}`})
             </button>
             <button
               onClick={() => setTab("positions")}
@@ -517,7 +533,8 @@ export function TradeBottomPane({
                   : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
               }`}
             >
-              Positions ({positions.length})
+              Positions ({positions.length}
+              {elsewherePositions.length > 0 && ` + ${elsewherePositions.length}`})
               {isLoadingPositions && <Loader2 className="ml-1 inline h-3 w-3 animate-spin" />}
             </button>
             <button
@@ -678,6 +695,48 @@ export function TradeBottomPane({
                 </tbody>
               </table>
             )}
+            {tab === "executors" && elsewhereExecutors.length > 0 && (
+              <div data-testid="executors-elsewhere">
+                <p className="border-y border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-1 text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
+                  Running on other markets
+                </p>
+                <table className="w-full text-[11px]">
+                  <tbody>
+                    {elsewhereExecutors.map((ex) => {
+                      const side = ex.side?.toUpperCase();
+                      const entry = getEntryPrice(ex);
+                      return (
+                        <tr key={ex.id} className="border-b border-[var(--color-border)]/30">
+                          <td className="px-3 py-1.5">
+                            <Link
+                              to={marketHref(ex.connector, ex.trading_pair)}
+                              className="text-[var(--color-primary)] hover:underline"
+                            >
+                              {ex.trading_pair}
+                            </Link>
+                          </td>
+                          <td className="px-3 py-1.5 text-[var(--color-text-muted)]">{ex.connector}</td>
+                          <td className="px-3 py-1.5">{executorTypeLabel(ex)}</td>
+                          <td
+                            className="px-3 py-1.5 text-[10px] font-semibold uppercase"
+                            style={{ color: side === "BUY" ? "var(--color-green)" : "var(--color-red)" }}
+                          >
+                            {side}
+                          </td>
+                          <td className="px-3 py-1.5 text-right font-mono tabular-nums text-[var(--color-text-muted)]">
+                            {entry > 0 ? formatPriceSig(entry) : "—"}
+                          </td>
+                          <td className="px-3 py-1.5 text-right font-mono tabular-nums" style={{ color: pnlColor(ex.pnl) }}>
+                            {fmtPnl(ex.pnl)}
+                          </td>
+                          <td className="px-3 py-1.5 text-right text-[var(--color-text-muted)]">{formatAge(ex.timestamp)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
 
             {tab === "orders" && (
               openOrders.length === 0 ? (
@@ -823,6 +882,45 @@ export function TradeBottomPane({
                       </div>
                     );
                   })
+                )}
+                {elsewherePositions.length > 0 && (
+                  <div data-testid="positions-elsewhere" className="space-y-1 pt-1">
+                    <p className="px-1 text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
+                      Open on other markets
+                    </p>
+                    {elsewherePositions.map((pos) => {
+                      const side = pos.position_side?.toLowerCase();
+                      const isBuy = side === "long" || side === "buy";
+                      return (
+                        <div
+                          key={`${pos.source}-${pos.connector_name}-${pos.trading_pair}-${pos.position_side}-${pos.controller_id}`}
+                          className="flex items-center justify-between gap-3 rounded border border-[var(--color-border)]/50 bg-[var(--color-bg)] px-2.5 py-1.5 text-[11px]"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="text-[10px] font-bold uppercase"
+                              style={{ color: isBuy ? "var(--color-green)" : "var(--color-red)" }}
+                            >
+                              {pos.position_side}
+                            </span>
+                            <Link
+                              to={marketHref(pos.connector_name, pos.trading_pair)}
+                              className="text-[var(--color-primary)] hover:underline"
+                            >
+                              {pos.trading_pair}
+                            </Link>
+                            <span className="text-[var(--color-text-muted)]">{pos.connector_name}</span>
+                          </div>
+                          <div className="flex items-center gap-3 font-mono tabular-nums">
+                            <span className="text-[var(--color-text-muted)]">
+                              {Math.abs(pos.amount)} @ {formatPriceSig(pos.entry_price)}
+                            </span>
+                            <span style={{ color: pnlColor(pos.unrealized_pnl) }}>{fmtPnl(pos.unrealized_pnl)}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             )}
