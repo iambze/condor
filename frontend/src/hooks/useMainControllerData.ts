@@ -19,6 +19,17 @@ function executorPool(ex: ExecutorInfo): string {
   );
 }
 
+/**
+ * A finished executor that never traded: no volume, no PnL, no fees. Typically
+ * an order stopped before it reached the exchange. Only a TERMINATED executor
+ * qualifies: a running one at zero volume is a resting order, and a starting or
+ * shutting-down one has not settled its numbers yet.
+ */
+export function isStillBornExecutor(ex: ExecutorInfo): boolean {
+  if (ex.status?.toLowerCase() !== "terminated") return false;
+  return !ex.volume && !ex.pnl && !ex.cum_fees_quote;
+}
+
 interface Options {
   /**
    * A second spelling of the same market, queried alongside `pair`.
@@ -133,6 +144,11 @@ export function useMainControllerData(
     const rows: ExecutorInfo[] = [];
     for (const ex of byId.values()) {
       if (ex.connector !== connector) continue;
+      // Since every controller's executors are listed, the market also collects
+      // other conversations' dead attempts -- an order stopped before it ever
+      // reached the exchange. A finished executor that traded nothing and made
+      // nothing carries no information, so it gets no row.
+      if (isStillBornExecutor(ex)) continue;
       if (poolAddress && ex.type?.toLowerCase() === "lp") {
         const pool = executorPool(ex);
         if (pool && pool !== poolAddress) continue;
