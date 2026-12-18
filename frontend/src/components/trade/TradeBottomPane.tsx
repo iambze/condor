@@ -18,6 +18,7 @@ import {
   isExecutorActive,
 } from "@/lib/formatters";
 import { stopKeepCopy } from "@/lib/executorStopCopy";
+import { formatTimeLimit, readTripleBarrier } from "@/lib/tripleBarrier";
 import { executorsQuery } from "@/lib/queryClient";
 import { ConfirmDialog } from "@/components/agent/ConfirmDialog";
 import { TRADE_BOTTOM_PANE_KEY } from "@/lib/sessionState";
@@ -99,8 +100,9 @@ function ExecutorTooltip({
     window.innerWidth - 260,
   );
 
-  const slPct = Number(config.stop_loss);
-  const tpPct = Number(config.take_profit);
+  const barrier = readTripleBarrier(config);
+  const slPct = barrier.stopLoss ?? 0;
+  const tpPct = barrier.takeProfit ?? 0;
   const leverage = Number(config.leverage);
   const amount = Number(config.total_amount_quote) || Number(config.amount);
 
@@ -172,6 +174,12 @@ function ExecutorTooltip({
             <div>
               <span className="text-[var(--color-text-muted)]">TP: </span>
               <span className="font-mono text-[var(--color-green)]">{(tpPct * 100).toFixed(2)}%</span>
+            </div>
+          )}
+          {barrier.timeLimit != null && active && (
+            <div className="col-span-2">
+              <span className="text-[var(--color-text-muted)]">Time limit: </span>
+              <span className="font-mono">{formatTimeLimit(barrier.timeLimit, config.timestamp)}</span>
             </div>
           )}
           {executor.type === "grid" && !!config.start_price && (

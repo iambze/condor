@@ -1,6 +1,7 @@
 import type { ExecutorInfo } from "./api";
 import { escapeHtml, formatPriceSig } from "./formatters";
 import { getThemeColors, pnlHexColor, sideColor } from "./theme-colors";
+import { formatTimeLimit, readTripleBarrier } from "./tripleBarrier";
 
 // ── Overlay Model ──
 
@@ -201,8 +202,9 @@ function computePositionOverlay(executor: ExecutorInfo): ExecutorOverlay {
   }
 
   // Stop Loss
-  const slPct = Number(config.stop_loss);
-  if (entry > 0 && slPct > 0 && slPct !== -1) {
+  const barrier = readTripleBarrier(config);
+  const slPct = barrier.stopLoss ?? 0;
+  if (entry > 0 && slPct > 0) {
     const slPrice = side === "buy" ? entry * (1 - slPct) : entry * (1 + slPct);
     lines.push({
       price: slPrice,
@@ -213,8 +215,8 @@ function computePositionOverlay(executor: ExecutorInfo): ExecutorOverlay {
   }
 
   // Take Profit
-  const tpPct = Number(config.take_profit);
-  if (entry > 0 && tpPct > 0 && tpPct !== -1) {
+  const tpPct = barrier.takeProfit ?? 0;
+  if (entry > 0 && tpPct > 0) {
     const tpPrice = side === "buy" ? entry * (1 + tpPct) : entry * (1 - tpPct);
     lines.push({
       price: tpPrice,
@@ -724,13 +726,6 @@ export function renderOverlayTooltipHtml(
 
   // Build config detail rows
   const cfg = o.config || {};
-  const tripleBarrier: Record<string, unknown> = (() => {
-    const raw = cfg.triple_barrier_config;
-    if (!raw) return {};
-    if (typeof raw === "string") { try { return JSON.parse(raw); } catch { return {}; } }
-    return typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  })();
-
   let detailRows = "";
   const addRow = (label: string, value: string, color?: string) => {
     detailRows += `<div style="display:flex;justify-content:space-between;gap:12px"><span style="color:${textMuted}">${escapeHtml(label)}</span><span style="font-family:monospace;${color ? `color:${color}` : ""}">${escapeHtml(value)}</span></div>`;
@@ -762,10 +757,10 @@ export function renderOverlayTooltipHtml(
   if (cfg.total_amount_quote != null) addRow("Amount", formatValue(Number(cfg.total_amount_quote)));
   else if (cfg.amount != null && Number(cfg.amount) > 0) addRow("Amount", String(cfg.amount));
 
-  const tp = Number(tripleBarrier.take_profit || cfg.take_profit);
-  if (tp > 0 && tp !== -1) addRow("Take Profit", `${(tp * 100).toFixed(2)}%`, green);
-  const sl = Number(cfg.stop_loss);
-  if (sl > 0 && sl !== -1) addRow("Stop Loss", `${(sl * 100).toFixed(2)}%`, red);
+  const barrier = readTripleBarrier(cfg);
+  if (barrier.takeProfit) addRow("Take Profit", `${(barrier.takeProfit * 100).toFixed(2)}%`, green);
+  if (barrier.stopLoss) addRow("Stop Loss", `${(barrier.stopLoss * 100).toFixed(2)}%`, red);
+  if (barrier.timeLimit) addRow("Time Limit", formatTimeLimit(barrier.timeLimit, cfg.timestamp));
   if (cfg.keep_position != null) addRow("Keep Position", String(cfg.keep_position) === "true" ? "Yes" : "No");
 
   return `
