@@ -351,7 +351,7 @@ export function DexPool() {
       active.save();
       setSuccessId(data.executor_id);
       queryClient.invalidateQueries({
-        queryKey: executorsQuery(server, { controllerId: "main", pair }).queryKey,
+        queryKey: executorsQuery(server, { pair }).queryKey,
       });
       queryClient.invalidateQueries({ queryKey: ["consolidated-positions", server] });
       setSelectedExecutorId(data.executor_id);
