@@ -947,6 +947,7 @@ export function Portfolio() {
     () => [
       ...(positionsData?.executor_positions ?? []),
       ...(positionsData?.bot_positions ?? []),
+      ...(positionsData?.exchange_positions ?? []),
     ],
     [positionsData],
   );

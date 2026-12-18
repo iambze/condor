@@ -1089,7 +1089,7 @@ export interface ConsolidatedPosition {
   executor_ids?: string[];
   leverage: number;
   controller_id: string;
-  source: "executor" | "bot";
+  source: "executor" | "bot" | "exchange";
   source_name: string;
   /**
    * Set only on a pool workspace: whether this hold is known to be *this* pool's.
@@ -1105,6 +1105,8 @@ export interface ConsolidatedPosition {
 export interface ConsolidatedPositionsResponse {
   executor_positions: ConsolidatedPosition[];
   bot_positions: ConsolidatedPosition[];
+  /** Open perp positions read from the exchange that no executor or bot row covers. */
+  exchange_positions?: ConsolidatedPosition[];
 }
 
 export interface CandleData {

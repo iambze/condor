@@ -6,6 +6,7 @@ import logging
 from fastapi import APIRouter, Depends
 
 from condor.fetchers.market_data import fetch_current_price
+from condor.fetchers.positions import fetch_positions
 from condor.server_data_service import ServerDataType, get_server_data_service
 from condor.web.auth import require_server_access
 from condor.web.models import WebUser
@@ -124,9 +125,22 @@ async def get_consolidated_positions(
             logger.warning("Failed to fetch bot positions from '%s': %s", name, e)
             return []
 
-    exec_raw, bot_raw = await asyncio.gather(
+    async def fetch_exchange_positions():
+        # Open perp positions as the exchange reports them. Neither source above
+        # carries a position while its position executor is still RUNNING (the
+        # summary only holds what an executor left behind), so without this a
+        # live perp trade had no row on the Positions views at all.
+        try:
+            client = await cm.get_client(name)
+            return await fetch_positions(client)
+        except Exception as e:
+            logger.warning("Failed to fetch exchange positions from '%s': %s", name, e)
+            return []
+
+    exec_raw, bot_raw, exch_raw = await asyncio.gather(
         fetch_executor_positions(),
         fetch_bot_positions(),
+        fetch_exchange_positions(),
     )
 
     executor_positions = [
@@ -139,8 +153,30 @@ async def get_consolidated_positions(
         _normalize_position(pos, "bot", source_name) for pos, source_name in bot_raw
     ]
 
+    # An exchange row for a market another source already reports is the same
+    # position seen twice -- keep the attributed one.
+    attributed = {
+        (p["connector_name"], p["trading_pair"])
+        for p in executor_positions + bot_positions
+    }
+    exchange_positions = []
+    for pos in exch_raw:
+        if not isinstance(pos, dict):
+            continue
+        row = _normalize_position(
+            pos, "exchange", pos.get("account_name") or "Exchange"
+        )
+        if (row["connector_name"], row["trading_pair"]) in attributed:
+            continue
+        # The exchange signs a short's size; the side already says SHORT.
+        try:
+            row["amount"] = abs(float(row["amount"]))
+        except (TypeError, ValueError):
+            pass
+        exchange_positions.append(row)
+
     # Enrich positions missing current_price (the positions_summary endpoint doesn't provide it)
-    all_positions = executor_positions + bot_positions
+    all_positions = executor_positions + bot_positions + exchange_positions
     pairs_needing_price = {}
     for pos in all_positions:
         if pos["current_price"] == 0 and pos["connector_name"] and pos["trading_pair"]:
@@ -171,4 +207,5 @@ async def get_consolidated_positions(
     return {
         "executor_positions": executor_positions,
         "bot_positions": bot_positions,
+        "exchange_positions": exchange_positions,
     }
