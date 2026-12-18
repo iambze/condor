@@ -265,19 +265,19 @@ export function TradeBottomPane({
   });
   const [tab, setTab] = useState<"executors" | "positions" | "orders">("executors");
 
-  // Every order resting on this connector, not just this pair's: an executor's
-  // limit entry is invisible everywhere else until it fills, and on a small
-  // account the one live order is often on another market.
+  // Every order resting on the exchange, on every connector: an executor's limit
+  // entry is invisible everywhere else until it fills, and the one live order is
+  // often on another market — or on the perp side while the page shows spot.
   const { data: ordersData, isLoading: isLoadingOrders } = useQuery({
-    queryKey: ["active-orders", server, connector],
-    queryFn: () => api.getActiveOrders(server!, connector),
-    enabled: !!server && !!connector,
+    queryKey: ["active-orders", server],
+    queryFn: () => api.getActiveOrders(server!),
+    enabled: !!server,
     refetchInterval: ACTIVE_ORDERS_REFETCH_MS,
     staleTime: ACTIVE_ORDERS_REFETCH_MS / 2,
   });
   const openOrders = useMemo(
-    () => sortActiveOrders(ordersData?.orders ?? [], pair),
-    [ordersData, pair],
+    () => sortActiveOrders(ordersData?.orders ?? [], pair, connector),
+    [ordersData, pair, connector],
   );
   const [stoppingIds, setStoppingIds] = useState<Set<string>>(new Set());
   const [confirmStopId, setConfirmStopId] = useState<string | null>(null);
@@ -682,13 +682,14 @@ export function TradeBottomPane({
             {tab === "orders" && (
               openOrders.length === 0 ? (
                 <p className="py-3 text-center text-[var(--color-text-muted)]">
-                  {ordersData?.error ? "Could not read open orders from the API" : "No open orders on this connector"}
+                  {ordersData?.error ? "Could not read open orders from the API" : "No open orders"}
                 </p>
               ) : (
                 <table className="w-full text-[11px]">
                   <thead className="sticky top-0 bg-[var(--color-surface)] z-[1]">
                     <tr className="border-b border-[var(--color-border)] text-left text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
                       <th className="px-3 py-1.5 font-medium">Pair</th>
+                      <th className="px-3 py-1.5 font-medium">Market</th>
                       <th className="px-3 py-1.5 font-medium">Side</th>
                       <th className="px-3 py-1.5 font-medium">Type</th>
                       <th className="px-3 py-1.5 font-medium text-right">Price</th>
@@ -701,10 +702,11 @@ export function TradeBottomPane({
                     {openOrders.map((o) => {
                       const isBuy = o.trade_type === "BUY";
                       const created = o.created_at ? Date.parse(o.created_at) / 1000 : 0;
+                      const onScreen = o.trading_pair === pair && o.connector_name === connector;
                       return (
                         <tr key={o.order_id} className="border-b border-[var(--color-border)]/40">
                           <td className="px-3 py-1.5">
-                            {o.trading_pair === pair ? (
+                            {onScreen ? (
                               <span className="text-[var(--color-text)]">{o.trading_pair}</span>
                             ) : (
                               <Link
@@ -715,6 +717,7 @@ export function TradeBottomPane({
                               </Link>
                             )}
                           </td>
+                          <td className="px-3 py-1.5 text-[var(--color-text-muted)]">{o.connector_name || "—"}</td>
                           <td className={`px-3 py-1.5 font-medium ${isBuy ? "text-[var(--color-green)]" : "text-[var(--color-red)]"}`}>
                             {o.trade_type || "—"}
                           </td>
