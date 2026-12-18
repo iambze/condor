@@ -14,6 +14,7 @@ import { ExecutorChart } from "@/components/charts/ExecutorChart";
 import { PairLabel } from "@/components/executor/PairLabel";
 import { useResizeDrag } from "@/hooks/useResizeDrag";
 import { type ExecutorInfo } from "@/lib/api";
+import { formatTimeLimit, readTripleBarrier } from "@/lib/tripleBarrier";
 import {
   formatUsd,
   formatVolume,
@@ -479,6 +480,8 @@ export function DetailPanel({
     return typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   })();
 
+  const barrier = readTripleBarrier(config);
+
   const quote = executor.trading_pair?.split("-")[1] || "USDT";
   const fmtPnl = rateFormatPnl ? (v: number) => rateFormatPnl(v, quote) : formatPnl;
   const fmtVal = rateFormatValue ? (v: number) => rateFormatValue(v, quote) : formatUsd;
@@ -646,19 +649,27 @@ export function DetailPanel({
                 Position Details
               </h3>
               <div className="grid grid-cols-2 gap-3 text-sm">
-                {config.stop_loss != null && Number(config.stop_loss) !== -1 && (
+                {barrier.stopLoss != null && (
                   <div>
                     <div className="text-[var(--color-text-muted)] text-xs mb-0.5">Stop Loss</div>
                     <div className="font-medium tabular-nums text-[var(--color-red)]">
-                      {(Number(config.stop_loss) * 100).toFixed(2)}%
+                      {(barrier.stopLoss * 100).toFixed(2)}%
                     </div>
                   </div>
                 )}
-                {config.take_profit != null && Number(config.take_profit) !== -1 && (
+                {barrier.takeProfit != null && (
                   <div>
                     <div className="text-[var(--color-text-muted)] text-xs mb-0.5">Take Profit</div>
                     <div className="font-medium tabular-nums text-[var(--color-green)]">
-                      {(Number(config.take_profit) * 100).toFixed(2)}%
+                      {(barrier.takeProfit * 100).toFixed(2)}%
+                    </div>
+                  </div>
+                )}
+                {barrier.timeLimit != null && (
+                  <div>
+                    <div className="text-[var(--color-text-muted)] text-xs mb-0.5">Time Limit</div>
+                    <div className="font-medium tabular-nums">
+                      {formatTimeLimit(barrier.timeLimit, config.timestamp)}
                     </div>
                   </div>
                 )}
