@@ -51,10 +51,14 @@ export function useMainControllerData(
   pair: string,
   { altPair = "", poolAddress = "" }: Options = {},
 ) {
-  // Fetch executors filtered server-side by controller_id + trading_pair
+  // Fetch executors filtered server-side by trading_pair, from EVERY controller:
+  // an executor opened from the chat (tagged with its conversation) or by an
+  // agent loop (tagged with its agent id) trades the same market as one opened
+  // here under "main", and hiding it left a live position with no row on its
+  // own market's page.
   const { data: cachedExecutors } = useQuery<ExecutorInfo[]>({
-    queryKey: executorsQuery(server, { controllerId: "main", pair }).queryKey,
-    queryFn: () => api.getExecutors(server!, { controller_id: "main", trading_pair: pair }),
+    queryKey: executorsQuery(server, { pair }).queryKey,
+    queryFn: () => api.getExecutors(server!, { trading_pair: pair }),
     enabled: !!server && !!pair,
     staleTime: 30_000, // REST fetch valid for 30s, WS pushes override instantly
     refetchOnWindowFocus: false,
@@ -65,8 +69,8 @@ export function useMainControllerData(
   // the primary without any wiring of its own.
   const wantsAlt = !!altPair && altPair !== pair;
   const { data: altExecutors } = useQuery<ExecutorInfo[]>({
-    queryKey: executorsQuery(server, { controllerId: "main", pair: altPair }).queryKey,
-    queryFn: () => api.getExecutors(server!, { controller_id: "main", trading_pair: altPair }),
+    queryKey: executorsQuery(server, { pair: altPair }).queryKey,
+    queryFn: () => api.getExecutors(server!, { trading_pair: altPair }),
     enabled: !!server && wantsAlt,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
@@ -187,8 +191,7 @@ export function useMainControllerData(
     return all
       .filter(
         (p) =>
-          // Show positions from main controller or untagged (executor-level positions)
-          (!p.controller_id || p.controller_id === "main") &&
+          // Every controller's positions, like the executors above.
           p.connector_name === connector &&
           pairs.has(p.trading_pair),
       )
