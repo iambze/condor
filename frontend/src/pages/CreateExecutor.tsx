@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useMarketFromUrl } from "@/hooks/useMarketFromUrl";
+import { useOpenElsewhere } from "@/hooks/useOpenElsewhere";
 import {
   ArrowLeft,
   ArrowUpDown,
@@ -279,6 +280,8 @@ export function CreateExecutor() {
   // Main controller data (executors + positions filtered by connector/pair)
   const { executors: mainExecutors, overlays: mainOverlays, positions: mainPositions, isLoadingPositions } =
     useMainControllerData(server, connector, pair);
+  // What is live on every other market, listed under the pane's own rows.
+  const elsewhere = useOpenElsewhere(server, connector, pair);
 
   const rulesData = useTradingRules(server ?? "", connector, caps.hasTradingRules);
 
@@ -860,6 +863,8 @@ export function CreateExecutor() {
               executors={mainExecutors}
               positions={mainPositions}
               isLoadingPositions={isLoadingPositions}
+              elsewhereExecutors={elsewhere.executors}
+              elsewherePositions={elsewhere.positions}
               connector={connector}
               pair={pair}
               isSpot={isSpot}
