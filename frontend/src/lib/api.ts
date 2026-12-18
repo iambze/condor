@@ -1102,6 +1102,30 @@ export interface ConsolidatedPosition {
   pool_scoped?: boolean;
 }
 
+/** One order resting on the exchange (`GET /servers/{name}/orders/active`). */
+export interface ActiveOrder {
+  order_id: string;
+  exchange_order_id?: string | null;
+  account_name: string;
+  connector_name: string;
+  trading_pair: string;
+  /** "BUY" | "SELL" */
+  trade_type: string;
+  /** "LIMIT" | "LIMIT_MAKER" | "MARKET" … */
+  order_type: string;
+  amount: number;
+  filled_amount: number;
+  price: number;
+  status: string;
+  created_at?: string | null;
+}
+
+export interface ActiveOrdersResponse {
+  orders: ActiveOrder[];
+  /** Set when the Hummingbot API could not be read; `orders` is then empty. */
+  error?: string;
+}
+
 export interface ConsolidatedPositionsResponse {
   executor_positions: ConsolidatedPosition[];
   bot_positions: ConsolidatedPosition[];
@@ -3696,6 +3720,13 @@ export const api = {
       { method: "DELETE" },
     );
   },
+
+  getActiveOrders: (server: string, connector?: string) =>
+    apiFetch<ActiveOrdersResponse>(
+      `/api/v1/servers/${encodeURIComponent(server)}/orders/active${
+        connector ? `?connector=${encodeURIComponent(connector)}` : ""
+      }`,
+    ),
 
   getConsolidatedPositions: (server: string) =>
     apiFetch<ConsolidatedPositionsResponse>(

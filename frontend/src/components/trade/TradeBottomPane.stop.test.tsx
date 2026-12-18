@@ -36,6 +36,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       ...actual.api,
       stopExecutor,
       clearPositionHeld,
+      getActiveOrders: vi.fn(async () => ({ orders: [] })),
       getPortfolio: vi.fn(async () => ({
         server: "prod",
         connectors: [],
