@@ -94,8 +94,8 @@ function router(url: string, init?: RequestInit): Response | Promise<Response> {
   const method = init?.method ?? "GET";
   requests.push({ url, method });
 
-  if (url.endsWith("/api/v1/admin/people")) {
-    return isAdmin ? json([]) : json({ detail: "admin only" }, 403);
+  if (url.endsWith("/api/v1/auth/me")) {
+    return json({ id: 1, role: isAdmin ? "admin" : "user" });
   }
   if (method === "GET" && url === "/api/v1/agents") {
     return json([
@@ -177,7 +177,7 @@ async function render() {
       </QueryClientProvider>,
     );
   });
-  await waitFor(() => requests.some((r) => r.url.endsWith("/admin/people")));
+  await waitFor(() => requests.some((r) => r.url.endsWith("/auth/me")));
   await settle();
 }
 
@@ -345,7 +345,7 @@ it("an unreachable hub reads differently from a not-found slug, for every seat",
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
       requests.push({ url, method: init?.method ?? "GET" });
-      if (url.endsWith("/api/v1/admin/people")) return json({ detail: "no" }, 403);
+      if (url.endsWith("/api/v1/auth/me")) return json({ id: 1, role: "user" });
       if (url.includes("/api/v1/hub/agents/")) {
         return json({ detail: "the hub is down for maintenance" }, 502);
       }
