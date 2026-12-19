@@ -1,8 +1,21 @@
-"""HIP-3 market scanner — ranks xyz-issuer perps for volume-farming market-making."""
+"""HIP-3 market scanner — ranks xyz-issuer perps for volume-farming market-making.
+
+Score (fee-aware):
+    ratio = impact spread (bps) / round-trip maker/maker fee (bps, real per-market fee)
+    keep only markets with ratio >= min_spread_fee_ratio (default 1.5)
+    score = ln(24h volume) + RATIO_WEIGHT * min(ratio, RATIO_CAP) - 0.4 * daily drift %
+(RATIO_WEIGHT=1.5, RATIO_CAP=5: ratio is the dominant term; the old raw-spread term is
+replaced since the ratio already includes the spread.)
+
+100% Hyperliquid data (metaAndAssetCtxs, l2Book, userFees schedule) — no other venue.
+Fees are computed from the Hyperliquid API (base schedule x HIP-3 multiplier x growth
+mode) + the Hummingbot builder fee, instead of a hard-coded round-trip guess.
+"""
 
 import asyncio
 import logging
 import math
+from datetime import datetime, timezone
 
 import aiohttp
 from pydantic import BaseModel, Field
@@ -15,6 +28,14 @@ logger = logging.getLogger(__name__)
 CATEGORY = "Market Data"
 
 HL_URL = "https://api.hyperliquid.xyz/info"
+# Public fee schedule is account-independent; any address returns the base rates.
+SCHEDULE_PROBE_ADDR = "0x0000000000000000000000000000000000000001"
+# US equity session (UTC, standard-time; DST shifts it by 1h earlier in summer)
+US_OPEN_UTC = (14, 30)
+US_CLOSE_UTC = (21, 0)
+# Score: weight and cap of the spread/fee-RT ratio
+RATIO_WEIGHT = 1.5
+RATIO_CAP = 5.0
 
 
 class Config(BaseModel):
@@ -44,11 +65,63 @@ class Config(BaseModel):
         default=12,
         description="How many top-scored survivors to depth-check via l2Book (bounds API calls)",
     )
-    top_n: int = Field(default=5, description="Number of top markets to return")
-    all_in_fee_bps_roundtrip: float = Field(
-        default=2.6,
-        description="Informational: total roundtrip fee in bps (~1.3bps/side)",
+    min_spread_fee_ratio: float = Field(
+        default=1.5,
+        description="Exclude markets whose spread / round-trip maker fee is below this (0 = off)",
     )
+    top_n: int = Field(default=5, description="Number of top markets to return")
+    builder_fee_bps: float = Field(
+        default=1.0,
+        description="Hummingbot builder fee per order, bps (0 if builder not approved by the account)",
+    )
+    fee_override_bps_roundtrip: float = Field(
+        default=0.0,
+        description="If > 0, force this all-in maker round-trip fee (bps) instead of the API-derived one",
+    )
+    maker_discount: float = Field(
+        default=0.0,
+        description="Account-specific fee discount 0-1 (referral/staking/tier) applied to the exchange fee",
+    )
+    ignore_session: bool = Field(
+        default=False, description="Suppress the out-of-US-session warning"
+    )
+
+
+def _session_warning(now: datetime):
+    """Return a warning string if the US equity session is closed, else None."""
+    wd = now.weekday()  # 0=Mon .. 6=Sun
+    hm = (now.hour, now.minute)
+    if wd >= 5:
+        return "week-end"
+    if hm < US_OPEN_UTC:
+        return "avant l'ouverture US (14:30 UTC)"
+    if hm >= US_CLOSE_UTC:
+        return "après la clôture US (21:00 UTC)"
+    return None
+
+
+def _hip3_exchange_fee(base_bps: float, deployer_scale: float, growth: bool) -> float:
+    """HIP-3 exchange fee in bps: base x2 (x scale if >1; x(1+scale) if <1), growth mode -90%."""
+    mult = (1.0 + deployer_scale) if deployer_scale < 1.0 else 2.0 * deployer_scale
+    fee = base_bps * mult
+    return fee * 0.1 if growth else fee
+
+
+async def _fetch_base_fees(session):
+    """(maker_bps, taker_bps) base perp schedule from Hyperliquid userFees; defaults on failure."""
+    try:
+        async with session.post(
+            HL_URL,
+            json={"type": "userFees", "user": SCHEDULE_PROBE_ADDR},
+            timeout=aiohttp.ClientTimeout(total=10),
+        ) as resp:
+            if resp.status == 200:
+                d = await resp.json()
+                fs = d.get("feeSchedule", {})
+                return float(fs["add"]) * 1e4, float(fs["cross"]) * 1e4, "API"
+    except Exception as e:
+        logger.warning(f"userFees schedule fetch failed: {e}")
+    return 1.5, 4.5, "défaut"
 
 
 async def _fetch_book_depth(session, coin, ctx_mid, within_bps):
@@ -95,11 +168,14 @@ async def run(config: Config, context: ContextTypes.DEFAULT_TYPE) -> str:
 
     issuer = config.issuer.lower()
     issuer_upper = issuer.upper()
+    now = datetime.now(timezone.utc)
+    session_warn = None if config.ignore_session else _session_warning(now)
 
-    # ── 1. Fetch universe + contexts from Hyperliquid public API ──────────────
+    # ── 1. Fetch universe + contexts + fee schedule (Hyperliquid only) ───────
     payload = {"type": "metaAndAssetCtxs", "dex": issuer}
     try:
         async with aiohttp.ClientSession() as session:
+            base_maker, base_taker, fee_src = await _fetch_base_fees(session)
             async with session.post(
                 HL_URL, json=payload, timeout=aiohttp.ClientTimeout(total=10)
             ) as resp:
@@ -116,6 +192,8 @@ async def run(config: Config, context: ContextTypes.DEFAULT_TYPE) -> str:
     universe = meta.get("universe", [])
     if not universe:
         return f"No markets found for issuer '{issuer}'"
+
+    disc = 1.0 - max(0.0, min(config.maker_discount, 1.0))
 
     # ── 2. Compute per-market metrics ─────────────────────────────────────────
     markets = []
@@ -150,6 +228,19 @@ async def run(config: Config, context: ContextTypes.DEFAULT_TYPE) -> str:
             daily_drift_pct = abs(mark / prev - 1) * 100 if prev else 999.0
             oi_notional = float(ctx.get("openInterest", 0) or 0) * mark
 
+            # Per-market fee (HIP-3 deployer scale + growth mode), from the API
+            scale = float(asset.get("deployerFeeScale", 1.0) or 1.0)
+            growth = asset.get("growthMode") == "enabled"
+            mk_ex = _hip3_exchange_fee(base_maker, scale, growth) * disc
+            tk_ex = _hip3_exchange_fee(base_taker, scale, growth) * disc
+            maker_side = mk_ex + config.builder_fee_bps
+            taker_side = tk_ex + config.builder_fee_bps
+            rt_maker = (
+                config.fee_override_bps_roundtrip
+                if config.fee_override_bps_roundtrip > 0
+                else 2 * maker_side
+            )
+
             markets.append(
                 {
                     "pair": pair,
@@ -164,12 +255,24 @@ async def run(config: Config, context: ContextTypes.DEFAULT_TYPE) -> str:
                     "open_market": open_market,
                     "maxLeverage": int(asset.get("maxLeverage", 0)),
                     "funding": ctx.get("funding", "N/A"),
+                    "fee_maker_side": rt_maker / 2,
+                    "fee_taker_side": taker_side,
+                    "fee_rt_maker": rt_maker,
+                    "fee_rt_mixed": maker_side + taker_side,
+                    "growth": growth,
+                    "scale": scale,
                 }
             )
         except Exception as e:
             logger.warning(f"Error processing market {asset.get('name', '?')}: {e}")
 
     total_markets = len(markets)
+    for m in markets:
+        m["spread_over_fee"] = (
+            m["spread_bps"] / m["fee_rt_maker"]
+            if m["spread_bps"] is not None and m["fee_rt_maker"] > 0
+            else None
+        )
 
     # ── 3. Pre-filters (open / spread / drift / OI) ───────────────────────────
     prelim = [
@@ -179,6 +282,8 @@ async def run(config: Config, context: ContextTypes.DEFAULT_TYPE) -> str:
             m["open_market"]
             and m["spread_bps"] is not None
             and m["spread_bps"] >= config.min_spread_bps
+            and m["spread_over_fee"] is not None
+            and m["spread_over_fee"] >= config.min_spread_fee_ratio
             and m["daily_drift_pct"] <= config.max_daily_drift_pct
             and m["oi_notional"] >= config.min_oi_notional
         )
@@ -188,13 +293,12 @@ async def run(config: Config, context: ContextTypes.DEFAULT_TYPE) -> str:
     for m in prelim:
         m["score"] = (
             math.log(max(m["volume"], 1))
-            + 0.3 * min(m["spread_bps"], 8.0)
+            + RATIO_WEIGHT * min(m["spread_over_fee"], RATIO_CAP)
             - 0.4 * m["daily_drift_pct"]
         )
     prelim.sort(key=lambda m: m["score"], reverse=True)
 
     # ── 5. LIQUIDITY FILTER — real book depth on the top-scored candidates ────
-    # Only depth-check the top_k (bounds l2Book calls; the rest can't outrank them anyway).
     candidates = prelim[: config.depth_check_top_k]
     if candidates:
         try:
@@ -208,7 +312,6 @@ async def run(config: Config, context: ContextTypes.DEFAULT_TYPE) -> str:
                     ]
                 )
             for m, (bid_d, ask_d) in zip(candidates, depths):
-                # Require BOTH sides liquid for two-sided MM → use the weaker side.
                 m["book_depth_usd"] = min(bid_d, ask_d)
         except Exception as e:
             logger.warning(f"Depth-check batch failed: {e}")
@@ -230,12 +333,27 @@ async def run(config: Config, context: ContextTypes.DEFAULT_TYPE) -> str:
 
     # ── 7. Build summary ──────────────────────────────────────────────────────
     top_pick = shortlist[0]["pair"] if shortlist else "NONE"
+    ref = (shortlist or fallback or markets)[0]
+    fee_rt_ref = ref["fee_rt_maker"]
 
-    lines = [
+    lines = []
+    if session_warn:
+        lines.append(
+            f"⚠️ HORS SÉANCE US ({session_warn}, {now:%a %H:%M} UTC): les actions sous-jacentes sont fermées, "
+            f"les spreads/volumes ne sont PAS représentatifs. Relancer 14:30–21:00 UTC en semaine."
+        )
+        lines.append("")
+    lines += [
         f"**HIP-3 Market Scanner — issuer: {issuer_upper}**",
         f"Scanned: {total_markets} markets | Pre-filter pass: {len(prelim)} | Depth-checked: {len(candidates)} | Survivors: {len(survivors)} | Top-{config.top_n} shown",
-        f"Filters: spread >= {config.min_spread_bps}bps | drift <= {config.max_daily_drift_pct}% | OI >= ${config.min_oi_notional:,.0f} | depth >= ${config.min_book_depth_usd:,.0f}/side within {config.depth_within_bps}bps",
-        f"Fee context: {config.all_in_fee_bps_roundtrip}bps round-trip (~{config.all_in_fee_bps_roundtrip / 2:.2f}bps/side)",
+        f"Score = ln(vol) + {RATIO_WEIGHT}×min(spread/feeRT, {RATIO_CAP:g}) − 0.4×drift% ; exclu si spread/feeRT < {config.min_spread_fee_ratio}",
+        f"Filters: spread >= {config.min_spread_bps}bps | spread/feeRT >= {config.min_spread_fee_ratio} | drift <= {config.max_daily_drift_pct}% | OI >= ${config.min_oi_notional:,.0f} | depth >= ${config.min_book_depth_usd:,.0f}/side within {config.depth_within_bps}bps",
+        (
+            f"Fees (source {fee_src}, base HL maker {base_maker:.2f}/taker {base_taker:.2f}bps; "
+            f"HIP-3 x2, scale {ref['scale']}, growth {'-90%' if ref['growth'] else 'off'}; builder {config.builder_fee_bps}bps): "
+            f"maker {ref['fee_maker_side']:.2f}bps/side → {fee_rt_ref:.2f}bps RT maker/maker; "
+            f"taker {ref['fee_taker_side']:.2f}bps/side; RT maker+taker {ref['fee_rt_mixed']:.2f}bps"
+        ),
         "",
     ]
 
@@ -246,10 +364,11 @@ async def run(config: Config, context: ContextTypes.DEFAULT_TYPE) -> str:
             if m.get("book_depth_usd") is not None
             else "n/a"
         )
+        sof = f"{m['spread_over_fee']:.2f}x" if m["spread_over_fee"] is not None else "N/A"
         flag = f" [{note}]" if note else ""
         score_str = f" | Score={m['score']:.3f}" if "score" in m else ""
         return (
-            f"  {rank}. {m['pair']}: Vol=${m['volume']:,.0f} | Spread={spd}bps"
+            f"  {rank}. {m['pair']}: Vol=${m['volume']:,.0f} | Spread={spd}bps | Spread/FeeRT={sof}"
             f" | Drift={m['daily_drift_pct']:.2f}% | Depth={dep}/side | OI=${m['oi_notional']:,.0f}"
             f" | Lev={m['maxLeverage']}x{score_str}{flag}"
         )
@@ -273,10 +392,16 @@ async def run(config: Config, context: ContextTypes.DEFAULT_TYPE) -> str:
     builder.source("routine", "hip3_market_scanner").tags(
         ["market-making", "hip3", issuer, "scanner"]
     )
+    if session_warn:
+        builder.markdown(
+            f"> ⚠️ **Hors séance US** ({session_warn}, {now:%a %Y-%m-%d %H:%M} UTC) — marchés actions "
+            f"sous-jacents fermés, spreads non représentatifs."
+        )
     builder.kpi("Markets Scanned", str(total_markets))
     builder.kpi("Survivors", str(len(survivors)))
     builder.kpi("Top Pick", top_pick)
-    builder.kpi("Fee RT", f"{config.all_in_fee_bps_roundtrip}bps")
+    builder.kpi("Fee RT maker", f"{fee_rt_ref:.2f}bps")
+    builder.kpi("Fee RT maker+taker", f"{ref['fee_rt_mixed']:.2f}bps")
 
     display_list = shortlist if not no_survivors else fallback
     note_col = "Score" if not no_survivors else "Note"
@@ -289,6 +414,11 @@ async def run(config: Config, context: ContextTypes.DEFAULT_TYPE) -> str:
                 "24h Vol ($)": f"${m['volume']:,.0f}",
                 "Spread (bps)": (
                     f"{m['spread_bps']:.2f}" if m["spread_bps"] is not None else "N/A"
+                ),
+                "Spread/Fee RT": (
+                    f"{m['spread_over_fee']:.2f}x"
+                    if m["spread_over_fee"] is not None
+                    else "N/A"
                 ),
                 "Drift %": f"{m['daily_drift_pct']:.2f}%",
                 "Depth/side ($)": (
@@ -310,6 +440,7 @@ async def run(config: Config, context: ContextTypes.DEFAULT_TYPE) -> str:
                 "Pair",
                 "24h Vol ($)",
                 "Spread (bps)",
+                "Spread/Fee RT",
                 "Drift %",
                 "Depth/side ($)",
                 "OI ($)",
