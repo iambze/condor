@@ -1,9 +1,10 @@
-import { Bug, LogOut, Moon, Settings as SettingsIcon, Sun } from "lucide-react";
+import { Bug, LogOut, Moon, Server, Settings as SettingsIcon, Sun } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { AnchoredMenu } from "@/components/ui/AnchoredMenu";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { useTheme, type Theme } from "@/hooks/useTheme";
 import { useAuth } from "@/lib/auth";
 
@@ -18,6 +19,9 @@ import { useAuth } from "@/lib/auth";
  */
 export function AccountMenu({ onReportIssue }: { onReportIssue: () => void }) {
   const { user, logout } = useAuth();
+  // The top-bar HostIndicator is hidden below `md`, so on a phone this is the
+  // only way to reach the Host page.
+  const isAdmin = useIsAdmin();
   const { theme, setTheme, colorblind, setColorblind } = useTheme();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -101,6 +105,18 @@ export function AccountMenu({ onReportIssue }: { onReportIssue: () => void }) {
             <Bug className="h-4 w-4 text-[var(--color-text-muted)]" />
             Report an issue
           </button>
+          {isAdmin && (
+            <button
+              className={item}
+              onClick={() => {
+                close();
+                navigate("/host");
+              }}
+            >
+              <Server className="h-4 w-4 text-[var(--color-text-muted)]" />
+              Host
+            </button>
+          )}
           <button
             className={item}
             onClick={() => {
