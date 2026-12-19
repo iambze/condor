@@ -1625,6 +1625,18 @@ class ConfigManager:
         )
         self._save_audit_log()
 
+    def record_audit(
+        self,
+        action: str,
+        target_type: str,
+        target_id: str,
+        actor_id: int,
+        details: dict = None,
+    ):
+        """Audit an action taken outside ConfigManager (e.g. a Docker control
+        from the Host page). Same log, same cap, as the verbs above."""
+        self._audit(action, target_type, target_id, actor_id, details)
+
     def get_audit_log(self, limit: int = 50) -> list:
         return list(reversed(self._audit_log))[:limit]
 

@@ -1,0 +1,752 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertTriangle,
+  Box,
+  Cpu,
+  FileText,
+  HardDrive,
+  Loader2,
+  MemoryStick,
+  Play,
+  RefreshCw,
+  RotateCw,
+  Server,
+  Square,
+  X,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+
+import { Badge, type BadgeTone } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Card, CardHeader } from "@/components/ui/Card";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Stat } from "@/components/ui/Stat";
+import { isForbidden } from "@/lib/admin-api";
+import { formatDuration } from "@/lib/formatters";
+import {
+  type DockerAction,
+  HOST_KEY,
+  type HostContainer,
+  type HostSnapshot,
+  TONE_COLOR,
+  formatBytes,
+  hostApi,
+  pctTone,
+} from "@/lib/host-api";
+
+/** How often the page polls while open. The engine computes rates between polls. */
+const POLL_MS = 3_000;
+/** Live window kept in the browser: 10 minutes at the poll rate. */
+const LIVE_POINTS = 200;
+
+interface LivePoint {
+  t: number;
+  label: string;
+  cpu: number;
+  mem: number;
+  swap: number;
+  load1: number;
+  rx: number;
+  tx: number;
+  read: number;
+  write: number;
+}
+
+const STATUS_TONE: Record<HostSnapshot["status"], BadgeTone> = {
+  ok: "success",
+  warning: "warning",
+  critical: "danger",
+};
+
+const STATUS_LABEL: Record<HostSnapshot["status"], string> = {
+  ok: "Healthy",
+  warning: "Attention",
+  critical: "Critical",
+};
+
+function toPoint(s: HostSnapshot): LivePoint {
+  return {
+    t: s.ts,
+    label: new Date(s.ts * 1000).toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }),
+    cpu: s.cpu.percent,
+    mem: s.memory.percent,
+    swap: s.memory.swap_percent,
+    load1: s.cpu.load[0],
+    rx: s.io.net_rx_bps,
+    tx: s.io.net_tx_bps,
+    read: s.io.disk_read_bps,
+    write: s.io.disk_write_bps,
+  };
+}
+
+/**
+ * Accumulates one point per fresh snapshot, keyed by its timestamp.
+ *
+ * Adjusts state during render (React's "storing information from previous
+ * renders" pattern) rather than in an effect, so a new poll costs one render.
+ */
+function useLiveSeries(snap: HostSnapshot | undefined): LivePoint[] {
+  const [points, setPoints] = useState<LivePoint[]>([]);
+  const [lastTs, setLastTs] = useState(0);
+  if (snap && snap.ts !== lastTs) {
+    setLastTs(snap.ts);
+    setPoints([...points, toPoint(snap)].slice(-LIVE_POINTS));
+  }
+  return points;
+}
+
+// ── Charts ──
+
+const AXIS = { fontSize: 10, fill: "var(--color-text-muted)" };
+
+function ChartTip({
+  active,
+  payload,
+  label,
+  fmt,
+}: {
+  active?: boolean;
+  payload?: { name: string; value: number; color: string }[];
+  label?: string;
+  fmt: (v: number) => string;
+}) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg)]/95 px-2.5 py-2 text-[11px] shadow-lg">
+      <div className="mb-1 text-[10px] text-[var(--color-text-muted)]">{label}</div>
+      {payload.map((p) => (
+        <div key={p.name} className="flex items-center justify-between gap-4">
+          <span className="flex items-center gap-1.5 text-[var(--color-text-muted)]">
+            <span className="h-2 w-2 rounded-full" style={{ background: p.color }} />
+            {p.name}
+          </span>
+          <span className="font-medium tabular-nums text-[var(--color-text)]">{fmt(p.value)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function LiveChart({
+  data,
+  series,
+  fmt,
+  domain,
+  area = false,
+}: {
+  data: LivePoint[];
+  series: { key: keyof LivePoint; name: string; color: string }[];
+  fmt: (v: number) => string;
+  domain?: [number, number];
+  area?: boolean;
+}) {
+  if (data.length < 2) {
+    return (
+      <div className="flex h-44 items-center justify-center text-xs text-[var(--color-text-muted)]">
+        <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> Collecting samples…
+      </div>
+    );
+  }
+  const common = (
+    <>
+      <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
+      <XAxis dataKey="label" tick={AXIS} minTickGap={40} tickLine={false} axisLine={false} />
+      <YAxis
+        tick={AXIS}
+        width={52}
+        tickLine={false}
+        axisLine={false}
+        domain={domain ?? [0, "auto"]}
+        tickFormatter={fmt}
+      />
+      <Tooltip content={<ChartTip fmt={fmt} />} />
+    </>
+  );
+  return (
+    <div className="h-44">
+      <ResponsiveContainer width="100%" height="100%">
+        {area ? (
+          <AreaChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+            {common}
+            {series.map((s) => (
+              <Area
+                key={s.key}
+                dataKey={s.key}
+                name={s.name}
+                stroke={s.color}
+                fill={s.color}
+                fillOpacity={0.15}
+                strokeWidth={1.5}
+                isAnimationActive={false}
+                dot={false}
+              />
+            ))}
+          </AreaChart>
+        ) : (
+          <LineChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+            {common}
+            {series.map((s) => (
+              <Line
+                key={s.key}
+                dataKey={s.key}
+                name={s.name}
+                stroke={s.color}
+                strokeWidth={1.5}
+                isAnimationActive={false}
+                dot={false}
+              />
+            ))}
+          </LineChart>
+        )}
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+const pct = (v: number) => `${v.toFixed(0)}%`;
+const rate = (v: number) => `${formatBytes(v)}/s`;
+
+// ── Pieces ──
+
+function Meter({ value, label }: { value: number; label?: string }) {
+  const color = TONE_COLOR[pctTone(value)];
+  return (
+    <div className="flex items-center gap-2">
+      <div className="h-2 flex-1 overflow-hidden rounded-full bg-[var(--color-surface-hover)]">
+        <div
+          className="h-full rounded-full transition-[width]"
+          style={{ width: `${Math.min(100, value)}%`, background: color }}
+        />
+      </div>
+      <span className="w-12 text-right text-xs tabular-nums text-[var(--color-text)]">
+        {label ?? `${value.toFixed(0)}%`}
+      </span>
+    </div>
+  );
+}
+
+function containerTone(c: HostContainer): BadgeTone {
+  if (c.state === "running") return c.health === "unhealthy" ? "danger" : "success";
+  if (c.state === "restarting") return "danger";
+  if (c.state === "exited" && c.exit_code) return "danger";
+  return "warning";
+}
+
+function LogsPanel({ name, onClose }: { name: string; onClose: () => void }) {
+  const { data, isFetching, error, refetch } = useQuery({
+    queryKey: ["host", "logs", name],
+    queryFn: () => hostApi.getLogs(name, 300),
+    retry: false,
+  });
+  const bottom = useRef<HTMLDivElement>(null);
+  useEffect(() => bottom.current?.scrollIntoView({ block: "end" }), [data]);
+  return (
+    <div className="mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]">
+      <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-2">
+        <span className="text-xs font-medium">
+          Logs — {name} <span className="text-[var(--color-text-muted)]">(last 300 lines)</span>
+        </span>
+        <div className="flex items-center gap-1">
+          <Button size="sm" variant="ghost" onClick={() => refetch()} disabled={isFetching}>
+            <RefreshCw className={isFetching ? "animate-spin" : ""} /> Refresh
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onClose} aria-label="Close logs">
+            <X />
+          </Button>
+        </div>
+      </div>
+      <pre className="max-h-96 overflow-auto px-3 py-2 font-mono text-[11px] leading-relaxed text-[var(--color-text)]">
+        {error ? (
+          <span className="text-[var(--color-red)]">{(error as Error).message}</span>
+        ) : data ? (
+          data.lines.join("\n") || "(no output)"
+        ) : (
+          "Loading…"
+        )}
+        <div ref={bottom} />
+      </pre>
+    </div>
+  );
+}
+
+const ACTION_ICON: Record<DockerAction, typeof Play> = { start: Play, stop: Square, restart: RotateCw };
+
+function DockerCard({ snap }: { snap: HostSnapshot }) {
+  const qc = useQueryClient();
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [logsFor, setLogsFor] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const action = useMutation({
+    mutationFn: ({ name, act }: { name: string; act: DockerAction }) => hostApi.dockerAction(name, act),
+    onSuccess: (r) => {
+      setMessage({ ok: true, text: `${r.action} ${r.name}: done` });
+      qc.invalidateQueries({ queryKey: HOST_KEY });
+    },
+    onError: (e: Error, v) => setMessage({ ok: false, text: `${v.act} ${v.name}: ${e.message}` }),
+    onSettled: () => setConfirm(null),
+  });
+
+  const { docker } = snap;
+  return (
+    <Card>
+      <CardHeader
+        icon={<Box />}
+        title="Docker containers"
+        description={
+          docker.available
+            ? `${docker.containers.filter((c) => c.state === "running").length}/${docker.containers.length} running`
+            : docker.error ?? "Docker unavailable"
+        }
+      />
+      {message && (
+        <div
+          className={`mb-3 rounded-md px-3 py-2 text-xs ${
+            message.ok
+              ? "bg-[var(--color-green)]/10 text-[var(--color-green)]"
+              : "bg-[var(--color-red)]/10 text-[var(--color-red)]"
+          }`}
+        >
+          {message.text}
+        </div>
+      )}
+      {docker.available && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-xs text-[var(--color-text-muted)]">
+                <th className="pb-2 pr-3 font-medium">Container</th>
+                <th className="pb-2 pr-3 font-medium">State</th>
+                <th className="pb-2 pr-3 text-right font-medium">CPU</th>
+                <th className="pb-2 pr-3 text-right font-medium">Memory</th>
+                <th className="pb-2 pr-3 text-right font-medium">Restarts</th>
+                <th className="pb-2 text-right font-medium">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {docker.containers.map((c) => {
+                const running = c.state === "running";
+                const acts: DockerAction[] = running ? ["restart", "stop"] : ["start"];
+                return (
+                  <tr key={c.id} className="border-t border-[var(--color-border)] align-middle">
+                    <td className="py-2 pr-3">
+                      <div className="font-medium">{c.name}</div>
+                      <div className="max-w-[260px] truncate text-xs text-[var(--color-text-muted)]" title={c.image}>
+                        {c.image}
+                      </div>
+                    </td>
+                    <td className="py-2 pr-3">
+                      <Badge tone={containerTone(c)} dot>
+                        {c.health ? `${c.state} · ${c.health}` : c.state}
+                      </Badge>
+                      <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+                        {c.status}
+                        {c.oom_killed && <span className="ml-1 text-[var(--color-red)]">OOM-killed</span>}
+                      </div>
+                    </td>
+                    <td className="py-2 pr-3 text-right tabular-nums">
+                      {c.cpu_percent !== null ? `${c.cpu_percent.toFixed(1)}%` : "—"}
+                    </td>
+                    <td className="py-2 pr-3 text-right tabular-nums">{formatBytes(c.mem_used)}</td>
+                    <td
+                      className={`py-2 pr-3 text-right tabular-nums ${
+                        c.restart_count > 0 ? "text-[var(--color-yellow)]" : ""
+                      }`}
+                    >
+                      {c.restart_count}
+                    </td>
+                    <td className="py-2 text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          title="Show logs"
+                          aria-label={`Show logs of ${c.name}`}
+                          onClick={() => setLogsFor(logsFor === c.name ? null : c.name)}
+                        >
+                          <FileText />
+                        </Button>
+                        {acts.map((act) => {
+                          const key = `${c.name}:${act}`;
+                          const Icon = ACTION_ICON[act];
+                          const busy = action.isPending && action.variables?.name === c.name;
+                          if (confirm === key) {
+                            return (
+                              <span key={act} className="inline-flex items-center gap-1">
+                                <Button
+                                  size="sm"
+                                  variant={act === "start" ? "primary" : "danger"}
+                                  disabled={busy}
+                                  onClick={() => action.mutate({ name: c.name, act })}
+                                >
+                                  {busy ? <Loader2 className="animate-spin" /> : <Icon />}
+                                  Confirm {act}
+                                </Button>
+                                <Button size="sm" variant="ghost" onClick={() => setConfirm(null)} disabled={busy}>
+                                  Cancel
+                                </Button>
+                              </span>
+                            );
+                          }
+                          return (
+                            <Button
+                              key={act}
+                              size="sm"
+                              variant="ghost"
+                              title={`${act} ${c.name}`}
+                              aria-label={`${act} ${c.name}`}
+                              disabled={action.isPending}
+                              onClick={() => {
+                                setMessage(null);
+                                setConfirm(key);
+                              }}
+                            >
+                              <Icon />
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {logsFor && <LogsPanel name={logsFor} onClose={() => setLogsFor(null)} />}
+    </Card>
+  );
+}
+
+function ProcessTable({ title, rows }: { title: string; rows: HostSnapshot["processes"]["top_cpu"] }) {
+  return (
+    <div>
+      <p className="eyebrow mb-2">{title}</p>
+      <table className="w-full text-xs">
+        <thead>
+          <tr className="text-left text-[var(--color-text-muted)]">
+            <th className="pb-1 pr-2 font-medium">Process</th>
+            <th className="pb-1 pr-2 text-right font-medium">CPU</th>
+            <th className="pb-1 text-right font-medium">RAM</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((p) => (
+            <tr key={p.pid} className="border-t border-[var(--color-border)]">
+              <td className="max-w-[220px] truncate py-1 pr-2" title={p.cmd || p.name}>
+                {p.name}
+                {p.is_condor && <span className="ml-1 text-[var(--color-primary)]">(Condor)</span>}
+                <span className="ml-1 text-[var(--color-text-muted)]">{p.pid}</span>
+              </td>
+              <td className="py-1 pr-2 text-right tabular-nums">{p.cpu_percent.toFixed(1)}%</td>
+              <td className="py-1 text-right tabular-nums">{formatBytes(p.rss)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ── Page ──
+
+export function Host() {
+  const { data: snap, error, isLoading, dataUpdatedAt } = useQuery({
+    queryKey: HOST_KEY,
+    queryFn: hostApi.getSnapshot,
+    refetchInterval: POLL_MS,
+    refetchIntervalInBackground: false,
+    retry: false,
+  });
+  const live = useLiveSeries(snap);
+
+  if (isForbidden(error)) {
+    return (
+      <Card>
+        <CardHeader icon={<Server />} title="Host" description="Admin access required." />
+      </Card>
+    );
+  }
+  if (isLoading || !snap) {
+    return (
+      <div className="flex items-center gap-2 text-sm text-[var(--color-text-muted)]">
+        {error ? (
+          <span className="text-[var(--color-red)]">{(error as Error).message}</span>
+        ) : (
+          <>
+            <Loader2 className="h-4 w-4 animate-spin" /> Reading host…
+          </>
+        )}
+      </div>
+    );
+  }
+
+  const { host, cpu, memory, disks, updates, reboot, systemd, docker, processes } = snap;
+  const worstDisk = disks.reduce<(typeof disks)[number] | null>(
+    (w, d) => (!w || d.percent > w.percent ? d : w),
+    null,
+  );
+  const down = docker.containers.filter((c) => c.state !== "running").length;
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-6">
+      <PageHeader
+        eyebrow="System"
+        title={host.hostname}
+        description={`${host.os} · kernel ${host.kernel} · ${host.arch}${
+          host.in_container ? " · inside a container (figures are the container's)" : ""
+        }`}
+        actions={
+          <div className="flex items-center gap-2">
+            <Badge tone={STATUS_TONE[snap.status]} dot>
+              {STATUS_LABEL[snap.status]}
+            </Badge>
+            <span className="hidden text-xs text-[var(--color-text-muted)] sm:inline">
+              Live · {new Date(dataUpdatedAt).toLocaleTimeString()}
+            </span>
+          </div>
+        }
+      />
+
+      {snap.alerts.length > 0 && (
+        <Card className="border-[var(--color-yellow)]/40">
+          <CardHeader icon={<AlertTriangle />} title={`${snap.alerts.length} alert(s)`} className="mb-2" />
+          <ul className="space-y-1 text-sm">
+            {snap.alerts.map((a, i) => (
+              <li key={i} className="flex items-center gap-2">
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ background: a.level === "critical" ? "var(--color-red)" : "var(--color-yellow)" }}
+                />
+                {a.message}
+                {a.code === "reboot" && reboot.packages.length > 0 && (
+                  <span className="text-xs text-[var(--color-text-muted)]">({reboot.packages.join(", ")})</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {/* Tiles */}
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+        <Card>
+          <Stat
+            label="CPU"
+            icon={<Cpu />}
+            value={pct(cpu.percent)}
+            sub={`load ${cpu.load.map((l) => l.toFixed(2)).join(" / ")} · ${host.cpu_count} cores`}
+          />
+        </Card>
+        <Card>
+          <Stat
+            label="Memory"
+            icon={<MemoryStick />}
+            value={pct(memory.percent)}
+            sub={`${formatBytes(memory.used)} / ${formatBytes(memory.total)}`}
+          />
+        </Card>
+        <Card>
+          <Stat
+            label="Swap"
+            value={memory.swap_total ? pct(memory.swap_percent) : "off"}
+            sub={memory.swap_total ? `${formatBytes(memory.swap_used)} / ${formatBytes(memory.swap_total)}` : undefined}
+          />
+        </Card>
+        <Card>
+          <Stat
+            label="Disk"
+            icon={<HardDrive />}
+            value={worstDisk ? pct(worstDisk.percent) : "—"}
+            sub={worstDisk ? `${worstDisk.mount} · ${formatBytes(worstDisk.free)} free` : undefined}
+          />
+        </Card>
+        <Card>
+          <Stat
+            label="Updates"
+            value={updates.pending ?? "—"}
+            sub={
+              reboot.required
+                ? "reboot required"
+                : updates.security
+                  ? `${updates.security} security`
+                  : "system up to date"
+            }
+          />
+        </Card>
+        <Card>
+          <Stat
+            label="Containers"
+            icon={<Box />}
+            value={`${docker.containers.length - down}/${docker.containers.length}`}
+            sub={down ? `${down} not running` : `up ${formatDuration(host.uptime_sec)}`}
+          />
+        </Card>
+      </div>
+
+      {/* Live charts */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader title="CPU & memory" description="Live, last 10 minutes" />
+          <LiveChart
+            data={live}
+            fmt={pct}
+            domain={[0, 100]}
+            series={[
+              { key: "cpu", name: "CPU", color: "var(--chart-series-1)" },
+              { key: "mem", name: "RAM", color: "var(--chart-series-2)" },
+              { key: "swap", name: "Swap", color: "var(--chart-series-3)" },
+            ]}
+          />
+        </Card>
+        <Card>
+          <CardHeader title="Load average (1 min)" description={`${host.cpu_count} cores`} />
+          <LiveChart
+            data={live}
+            fmt={(v) => v.toFixed(2)}
+            series={[{ key: "load1", name: "Load 1m", color: "var(--chart-series-1)" }]}
+            area
+          />
+        </Card>
+        <Card>
+          <CardHeader title="Network" description="Throughput, all interfaces" />
+          <LiveChart
+            data={live}
+            fmt={rate}
+            area
+            series={[
+              { key: "rx", name: "In", color: "var(--chart-series-1)" },
+              { key: "tx", name: "Out", color: "var(--chart-series-2)" },
+            ]}
+          />
+        </Card>
+        <Card>
+          <CardHeader title="Disk I/O" description="All block devices" />
+          <LiveChart
+            data={live}
+            fmt={rate}
+            area
+            series={[
+              { key: "read", name: "Read", color: "var(--chart-series-1)" },
+              { key: "write", name: "Write", color: "var(--chart-series-2)" },
+            ]}
+          />
+        </Card>
+      </div>
+
+      {/* Per-core + partitions */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader
+            icon={<Cpu />}
+            title="Cores"
+            description={[
+              cpu.freq_mhz ? `${cpu.freq_mhz} MHz` : null,
+              `iowait ${cpu.iowait.toFixed(1)}%`,
+              cpu.steal ? `steal ${cpu.steal.toFixed(1)}%` : null,
+              cpu.temperature_c !== null ? `${cpu.temperature_c.toFixed(0)}°C` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          />
+          <div className="space-y-2">
+            {cpu.per_cpu.map((p, i) => (
+              <div key={i} className="flex items-center gap-3">
+                <span className="w-12 text-xs text-[var(--color-text-muted)]">core {i}</span>
+                <div className="flex-1">
+                  <Meter value={p} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+        <Card>
+          <CardHeader icon={<HardDrive />} title="Partitions" description="Warning at 80%, critical at 90%" />
+          <div className="space-y-4">
+            {disks.map((d) => (
+              <div key={d.mount}>
+                <div className="mb-1 flex items-baseline justify-between text-sm">
+                  <span className="font-medium">
+                    {d.mount} <span className="text-xs text-[var(--color-text-muted)]">{d.device} · {d.fstype}</span>
+                  </span>
+                  <span className="text-xs text-[var(--color-text-muted)]">
+                    {formatBytes(d.free)} free of {formatBytes(d.total)}
+                  </span>
+                </div>
+                <Meter value={d.percent} />
+                {d.inodes_percent !== null && (
+                  <p className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">
+                    inodes {d.inodes_percent.toFixed(0)}%
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </Card>
+      </div>
+
+      <DockerCard snap={snap} />
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card className="lg:col-span-2">
+          <CardHeader
+            title="Processes"
+            description={`${processes.count} running${
+              processes.condor ? ` · Condor ${formatBytes(processes.condor.rss)}` : ""
+            }`}
+          />
+          <div className="grid gap-6 md:grid-cols-2">
+            <ProcessTable title="Top CPU" rows={processes.top_cpu} />
+            <ProcessTable title="Top memory" rows={processes.top_mem} />
+          </div>
+        </Card>
+        <Card>
+          <CardHeader icon={<Server />} title="System" />
+          <dl className="space-y-2 text-sm">
+            {[
+              ["Uptime", formatDuration(host.uptime_sec)],
+              ["Booted", new Date(host.boot_time * 1000).toLocaleString()],
+              ["Updates pending", updates.pending ?? "unknown"],
+              ["Security updates", updates.security ?? "unknown"],
+              [
+                "Last apt update",
+                updates.last_update ? new Date(updates.last_update * 1000).toLocaleString() : "unknown",
+              ],
+              ["Reboot required", reboot.required ? "yes" : "no"],
+              [
+                "Failed units",
+                systemd.failed_units === null
+                  ? "unknown"
+                  : systemd.failed_units.length
+                    ? systemd.failed_units.join(", ")
+                    : "none",
+              ],
+              ["Network total", `↓ ${formatBytes(snap.io.net_rx_total)} · ↑ ${formatBytes(snap.io.net_tx_total)}`],
+            ].map(([k, v]) => (
+              <div key={String(k)} className="flex justify-between gap-3">
+                <dt className="text-[var(--color-text-muted)]">{k}</dt>
+                <dd className="text-right tabular-nums">{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </Card>
+      </div>
+    </div>
+  );
+}
