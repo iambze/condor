@@ -1,9 +1,9 @@
 """Backup card in the /start config menu (admin only).
 
 A Telegram view over :mod:`condor.backup`, the same engine as the web
-Settings → Backup tab: status, run now, and the tail of the log. Restores are
-deliberately left to the web tab, which can show the archive list and a
-confirmation dialog.
+Settings → Backup tab: status, run now, and the tail of the log. Choosing
+components, the destination, the encryption key and restores are left to the
+web tab, which can show lists and confirmation dialogs.
 
 Callbacks: ``config_backup`` (status), ``config_backup_run``, ``config_backup_log``.
 """
@@ -79,11 +79,23 @@ def format_status(st: dict) -> str:
             f"Local archives: {len(daily)}, latest {e(daily[0]['name'])} \\({e(_size(daily[0]['size']))}\\)"
         )
     lines.append(f"Schedule: {e(st['schedule']) if st.get('schedule') else 'none'}")
-    if not st.get("script", {}).get("exists"):
-        lines.append(f"❌ Script missing: `{e(st['script']['path'])}`")
+    comps = st.get("components", [])
+    on = [c for c in comps if c.get("enabled")]
+    if comps:
+        icons = {"encrypted": "🔒", "archive": "🗄", "plain": ""}
+        names = ", ".join(f"{icons.get(c['kind'], '')}{c['label']}" for c in on)
+        lines.append(f"Components \\({len(on)}/{len(comps)}\\): {e(names) or 'none'}")
+    key = st.get("key") or {}
+    if not key.get("exists"):
+        lines.append("🔑 No encryption key yet: the first backup creates it")
+    if not (st.get("tools") or {}).get("age", True):
+        lines.append("❌ age is not installed: encrypted components will fail")
     if st.get("running"):
         lines.append("⏳ A backup or restore is running")
-    lines += ["", "_Restore from the web dashboard: Settings → Backup_"]
+    lines += [
+        "",
+        "_Components, destination, key and restore: web dashboard → Settings → Backup_",
+    ]
     return "\n".join(lines)
 
 
@@ -113,7 +125,7 @@ async def handle_backup_callback(
         )
         try:
             result = await backup.run_backup(f"telegram:{user_id}")
-        except (FileNotFoundError, RuntimeError) as err:
+        except RuntimeError as err:
             text = f"❌ {escape_markdown_v2(str(err))}"
         else:
             cm.record_audit(
@@ -128,7 +140,7 @@ async def handle_backup_callback(
                 if result["ok"]
                 else f"❌ Backup failed \\(code {result['code']}\\)"
             )
-            tail = "\n".join(result["output"][-8:]) or "(no output)"
+            tail = "\n".join(result["output"][-12:]) or "(no output)"
             text = f"{icon}\n```\n{_code(tail)}\n```"
         await query.edit_message_text(
             text, parse_mode="MarkdownV2", reply_markup=_keyboard()
