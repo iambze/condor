@@ -3390,9 +3390,10 @@ export const api = {
       `/api/v1/servers/${encodeURIComponent(server)}/portfolio${refresh ? "?refresh=true" : ""}`,
     ),
 
-  getPortfolioHistory: (server: string, range = "1D", breakdown = false) =>
+  /** `end` (unix seconds) scrolls the window back in time; omitted = ends now. */
+  getPortfolioHistory: (server: string, range = "1D", breakdown = false, end?: number | null) =>
     apiFetch<PortfolioHistoryResponse>(
-      `/api/v1/servers/${encodeURIComponent(server)}/portfolio/history?range=${encodeURIComponent(range)}${breakdown ? "&breakdown=true" : ""}`,
+      `/api/v1/servers/${encodeURIComponent(server)}/portfolio/history?range=${encodeURIComponent(range)}${breakdown ? "&breakdown=true" : ""}${end != null ? `&end=${end}` : ""}`,
     ),
 
   getBots: (server: string) =>
