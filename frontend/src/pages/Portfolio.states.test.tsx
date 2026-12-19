@@ -280,7 +280,7 @@ describe("Portfolio period selector", () => {
     await click(button("6H"));
 
     expect(calls.getExecutorsSummary).toHaveBeenCalledWith("s1", "6H");
-    expect(calls.getPortfolioHistory).toHaveBeenCalledWith("s1", "6H");
+    expect(calls.getPortfolioHistory.mock.calls.some((c) => c[0] === "s1" && c[1] === "6H")).toBe(true);
     expect(tile("Executors")).toContain("3 in 6H");
   });
 
@@ -327,5 +327,50 @@ describe("Portfolio Orders tab", () => {
   it("says when there are none", async () => {
     await render("/portfolio?tab=orders");
     expect(container.textContent).toContain("No open orders");
+  });
+});
+
+describe("Portfolio history scrolling", () => {
+  const ariaButton = (label: string) => {
+    const el = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    if (!el) throw new Error(`no ${label} button`);
+    return el;
+  };
+  const windowLabel = () => container.querySelector("[data-history-window]")?.textContent ?? null;
+
+  it("starts on the live window, which cannot go forward", async () => {
+    await render("/portfolio?period=6H");
+    expect(ariaButton("Scroll forward in time").disabled).toBe(true);
+    expect(windowLabel()).toBeNull();
+  });
+
+  it("goes back half a window, says which window it shows, and Live returns to now", async () => {
+    await render("/portfolio?period=12H");
+    const before = Date.now() / 1000;
+    await click(ariaButton("Scroll back in time"));
+
+    const scrolled = calls.getPortfolioHistory.mock.calls.find((c) => c[1] === "12H" && c[3] != null);
+    expect(scrolled).toBeDefined();
+    const end = scrolled![3] as number;
+    expect(Math.abs(end - (before - 21600))).toBeLessThanOrEqual(300);
+    expect(windowLabel()).toContain("→");
+    expect(ariaButton("Scroll forward in time").disabled).toBe(false);
+
+    await click(button("Live"));
+    expect(windowLabel()).toBeNull();
+  });
+
+  it("cannot go back past the start of the history", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    // The only snapshots are from the last hour of a 1D window.
+    calls.getPortfolioHistory.mockResolvedValue({
+      points: [
+        { timestamp: now - 3600, total_usd: 100 },
+        { timestamp: now - 60, total_usd: 101 },
+      ],
+      top_tokens: [],
+    });
+    await render("/portfolio?period=1D");
+    expect(ariaButton("Scroll back in time").disabled).toBe(true);
   });
 });
