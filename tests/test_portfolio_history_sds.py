@@ -501,3 +501,57 @@ def test_on_demand_windows_are_not_kept_warm():
     """6H, 12H and 1Y are fetched when opened, not polled for every client."""
     assert set(PORTFOLIO_HISTORY_WARM_RANGES) < set(PORTFOLIO_HISTORY_RANGES)
     assert {"6H", "12H", "1Y"}.isdisjoint(PORTFOLIO_HISTORY_WARM_RANGES)
+
+
+# ── window bounds sent to the Hummingbot API ──
+
+
+def test_window_bounds_are_sent_in_milliseconds(env):
+    """Hummingbot API divides start_time/end_time by 1000. Sent in seconds the
+    bound fell in 1970 and every window got the same newest 500 snapshots, so
+    6H, 12H and 1D drew the same curve."""
+    import time
+
+    sds, client = env()
+    before = time.time()
+    asyncio.run(get_portfolio_history(name="srv", range="6H", user=_USER))
+
+    call = client.history_calls[-1]
+    assert "end_time" not in call, "the live window is open-ended"
+    start_s = call["start_time"] / 1000
+    assert before - 21600 - 5 <= start_s <= time.time() - 21600 + 5
+
+
+def test_scrolled_window_ends_at_the_requested_time(env):
+    """`end` moves the window back in time and is its own cache entry."""
+    import time
+
+    sds, client = env()
+    end = int(time.time()) - 86400
+
+    async def _drive():
+        await get_portfolio_history(name="srv", range="12H", user=_USER)
+        await get_portfolio_history(name="srv", range="12H", end=end, user=_USER)
+
+    asyncio.run(_drive())
+
+    assert len(client.history_calls) == 2
+    scrolled = client.history_calls[-1]
+    assert scrolled["end_time"] == end * 1000
+    assert scrolled["start_time"] == (end - 43200) * 1000
+
+
+def test_an_end_in_the_future_is_the_live_window(env):
+    import time
+
+    sds, client = env()
+
+    async def _drive():
+        await get_portfolio_history(name="srv", range="1D", user=_USER)
+        await get_portfolio_history(
+            name="srv", range="1D", end=int(time.time()) + 3600, user=_USER
+        )
+
+    asyncio.run(_drive())
+
+    assert len(client.history_calls) == 1, "a future end reuses the live entry"

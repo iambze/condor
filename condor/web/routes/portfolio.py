@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -146,13 +147,24 @@ async def get_portfolio_history(
     name: str,
     range: str = Query("1D", pattern="^(6H|12H|1D|1W|1M|3M|1Y)$"),
     breakdown: bool = Query(False),
+    end: Optional[int] = Query(
+        None,
+        ge=0,
+        description="Unix seconds the window ends at (scrolling back in time). "
+        "Omitted, or not in the past, means the live window ending now.",
+    ),
     user: WebUser = Depends(require_server_access),
 ):
 
     # The raw snapshots are the same regardless of *breakdown* (parsing happens
-    # below), so the cache key is the range alone. SDS coalesces concurrent
+    # below), so the cache key is the range (plus the window end when scrolled
+    # back; the dashboard rounds it so neighbours share an entry). SDS coalesces concurrent
     # reads of the same expired key into one backend fetch.
     _, interval = PORTFOLIO_HISTORY_RANGES[range]
+    fetch_params: dict = {"range_key": range}
+    # isinstance: a direct call (tests) passes the Query() default object.
+    if isinstance(end, int) and end < time.time():
+        fetch_params["end_time"] = end
 
     # A failed read is not an empty history. SDS hands back the last good
     # value when a fetch fails, so ``None`` here means the server did not
@@ -161,7 +173,7 @@ async def get_portfolio_history(
     # history" (FP-10).
     try:
         history = await get_server_data_service().get_or_fetch(
-            name, ServerDataType.PORTFOLIO_HISTORY, range_key=range
+            name, ServerDataType.PORTFOLIO_HISTORY, **fetch_params
         )
     except Exception as e:
         logger.warning("Failed to get portfolio history: %s", e)
