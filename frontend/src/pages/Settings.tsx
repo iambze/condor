@@ -1,4 +1,5 @@
 import {
+  Archive,
   Bell,
   Brain,
   Download,
@@ -17,6 +18,7 @@ import {
 import { useSearchParams } from "react-router-dom";
 
 import { AdminSettings } from "@/components/settings/AdminSettings";
+import { BackupSettings } from "@/components/settings/BackupSettings";
 import { AgentsSettings } from "@/components/settings/AgentsSettings";
 import { AppearanceSettings } from "@/components/settings/AppearanceSettings";
 import { ApiKeysSettings } from "@/components/settings/ApiKeysSettings";
@@ -45,6 +47,7 @@ type TabKey =
   | "appearance"
   | "privacy"
   | "admin"
+  | "backup"
   | "updates";
 
 interface TabDef {
@@ -98,6 +101,7 @@ function buildGroups(server: string | null, isAdmin: boolean): TabGroup[] {
       label: "Admin",
       tabs: [
         { key: "admin", label: "Admin", icon: ShieldCheck },
+        { key: "backup", label: "Backup", icon: Archive },
         { key: "updates", label: "Updates", icon: Download },
       ],
     });
@@ -132,7 +136,8 @@ export function Settings() {
   // all — the tab is gone, the notice is still there, and nothing anywhere
   // says why. Say why.
   const deniedTab =
-    !available && (requested === "updates" || requested === "admin")
+    !available &&
+    (requested === "updates" || requested === "admin" || requested === "backup")
       ? requested
       : null;
 
@@ -229,6 +234,7 @@ export function Settings() {
             </div>
           )}
           {tab === "admin" && <AdminSettings />}
+          {tab === "backup" && <BackupSettings />}
           {tab === "updates" && <UpdatesSettings />}
           {deniedTab && <AdminOnlyNotice tab={deniedTab} />}
         </div>
@@ -245,8 +251,8 @@ export function Settings() {
  * whether or not `config.yml` gives that id the admin role. When it does not,
  * the click used to do nothing observable.
  */
-function AdminOnlyNotice({ tab }: { tab: "updates" | "admin" }) {
-  const what = tab === "updates" ? "Updates" : "Admin";
+function AdminOnlyNotice({ tab }: { tab: "updates" | "admin" | "backup" }) {
+  const what = tab === "updates" ? "Updates" : tab === "backup" ? "Backup" : "Admin";
   return (
     <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
       <h2 className="mb-1 text-sm font-semibold text-[var(--color-text)]">
