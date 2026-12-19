@@ -42,6 +42,28 @@ _CLOSE_LABELS = {
 
 _ERROR_LEVELS = {"ERROR", "CRITICAL", "FATAL"}
 
+# Unified accounts: the perp connector's collateral is the SAME money as the
+# spot connector's balance (Hyperliquid unified account). Map perp -> preferred.
+_UNIFIED_PREFERRED = {"hyperliquid_perpetual": "hyperliquid"}
+# Only collateral/stable tokens are duplicated across the pair.
+_UNIFIED_COLLATERAL = {"USD", "USDC", "USDT"}
+
+
+def _is_dup_collateral(acct_data: dict, conn_name: str, token: str, connector_filter: str) -> bool:
+    """True if this perp collateral row is already counted on the preferred spot connector."""
+    pref = _UNIFIED_PREFERRED.get(conn_name)
+    if not pref or token.upper() not in _UNIFIED_COLLATERAL:
+        return False
+    pref_tokens = acct_data.get(pref)
+    if not isinstance(pref_tokens, list) or not any(
+        isinstance(t, dict) and str(t.get("token", "")).upper() in _UNIFIED_COLLATERAL
+        and float(t.get("value", 0) or 0) > 0
+        for t in pref_tokens
+    ):
+        return False
+    # If the user's filter hides the preferred connector, keep the perp row visible
+    return not connector_filter or connector_filter in pref
+
 
 def _close_label(raw: str) -> str:
     """Convert 'CloseType.EARLY_STOP' → 'Early'."""
@@ -58,8 +80,11 @@ class Config(BaseModel):
     """Unified MM dashboard: portfolio inventory, bot positions, PnL, and errors."""
 
     connector_name: str = Field(
-        default="binance_perpetual",
-        description="Focus connector for portfolio (empty=all)",
+        default="hyperliquid",
+        description=(
+            "Substring filter on connector names (empty=all). 'hyperliquid' matches both "
+            "hyperliquid and hyperliquid_perpetual; unified-account collateral is shown once"
+        ),
     )
     trading_pair: str = Field(
         default="", description="Filter bot positions by pair (empty = all)"
@@ -102,7 +127,11 @@ async def _fetch_portfolio(client, connector_name: str, min_value_usd: float):
             significant = [
                 t
                 for t in tokens
-                if isinstance(t, dict) and float(t.get("value", 0)) >= min_value_usd
+                if isinstance(t, dict)
+                and float(t.get("value", 0)) >= min_value_usd
+                and not _is_dup_collateral(
+                    acct_data, conn_name, str(t.get("token", "")), connector_name
+                )
             ]
             if not significant:
                 continue
@@ -136,11 +165,25 @@ async def _fetch_portfolio(client, connector_name: str, min_value_usd: float):
             summary_lines.append(f"  Subtotal: ${total_value:,.2f}")
             summary_lines.append("")
 
+    # Unified-account duplicates (global, independent of the connector filter / min value)
+    dup_value = 0.0
+    for acct_data in state.values():
+        if not isinstance(acct_data, dict):
+            continue
+        for conn_name, tokens in acct_data.items():
+            if conn_name not in _UNIFIED_PREFERRED or not isinstance(tokens, list):
+                continue
+            for t in tokens:
+                if isinstance(t, dict) and _is_dup_collateral(
+                    acct_data, conn_name, str(t.get("token", "")), ""
+                ):
+                    dup_value += float(t.get("value", 0) or 0)
+
     total_val = None
     try:
         tv = await client.portfolio.get_total_value()
         if tv:
-            total_val = float(tv)
+            total_val = float(tv) - dup_value
     except Exception:
         pass
     if total_val is None and inv_rows:
@@ -278,6 +321,35 @@ async def run(config: Config, context: ContextTypes.DEFAULT_TYPE) -> str:
 
     net_pnl = total_realized + total_unrealized
 
+    # ── 2b. Account-level open perp positions (not tied to a bot/controller) ──
+    acct_pos_rows = []
+    try:
+        from condor.fetchers.positions import fetch_positions
+
+        for p in await fetch_positions(client):
+            if not isinstance(p, dict):
+                continue
+            conn = str(p.get("connector_name", ""))
+            ppair = str(p.get("trading_pair", ""))
+            if config.connector_name and config.connector_name not in conn:
+                continue
+            if config.trading_pair and config.trading_pair not in ppair:
+                continue
+            acct_pos_rows.append(
+                {
+                    "Account": p.get("account_name", ""),
+                    "Connector": conn,
+                    "Pair": ppair,
+                    "Side": _side_label(str(p.get("side", ""))),
+                    "Amount": f"{float(p.get('amount', 0) or 0):,.4f}",
+                    "Entry": f"${float(p.get('entry_price', 0) or 0):,.4f}",
+                    "Unrealized PnL": f"${float(p.get('unrealized_pnl', 0) or 0):,.4f}",
+                    "Leverage": f"{float(p.get('leverage', 0) or 0):g}x",
+                }
+            )
+    except Exception as e:
+        logger.warning(f"account positions fetch failed: {e}")
+
     # ── Summary text ─────────────────────────────────────────────────────────
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     close_summary = (
@@ -309,6 +381,15 @@ async def run(config: Config, context: ContextTypes.DEFAULT_TYPE) -> str:
         lines.append(f"Volume: ${total_volume:,.2f}")
         lines.append(f"Closes: {close_summary}")
 
+    if acct_pos_rows:
+        lines.append("")
+        lines.append(f"Account perp positions: {len(acct_pos_rows)}")
+        for r in acct_pos_rows:
+            lines.append(
+                f"  {r['Connector']} {r['Pair']} {r['Side']} {r['Amount']} @ {r['Entry']} "
+                f"| uPnL {r['Unrealized PnL']} | {r['Leverage']}"
+            )
+
     if config.include_errors and not bots_error:
         if total_errors:
             lines.append("")
@@ -331,7 +412,7 @@ async def run(config: Config, context: ContextTypes.DEFAULT_TYPE) -> str:
     if total_value:
         builder.kpi("Portfolio Value", f"${total_value:,.2f}")
     builder.kpi("Active Controllers", str(len(ctrl_rows)))
-    builder.kpi("Open Positions", str(len(pos_rows)))
+    builder.kpi("Open Positions", str(len(pos_rows) + len(acct_pos_rows)))
     builder.kpi("Realized PnL", f"${total_realized:,.4f}")
     builder.kpi("Unrealized PnL", f"${total_unrealized:,.4f}")
     builder.kpi("Net PnL", f"${net_pnl:,.4f}")
@@ -339,6 +420,11 @@ async def run(config: Config, context: ContextTypes.DEFAULT_TYPE) -> str:
     if config.include_errors:
         builder.kpi("Errors", str(total_errors))
 
+    if acct_pos_rows:
+        builder.table(
+            acct_pos_rows,
+            ["Account", "Connector", "Pair", "Side", "Amount", "Entry", "Unrealized PnL", "Leverage"],
+        )
     if pos_rows:
         builder.table(
             pos_rows,
