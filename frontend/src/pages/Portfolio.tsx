@@ -739,11 +739,18 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
-          {end !== null && (
-            <span data-history-window className="px-1 text-[11px] tabular-nums text-[var(--color-text-muted)]">
-              {formatWindowEdge(end - windowSeconds, range)} → {formatWindowEdge(end, range)}
-            </span>
-          )}
+          <button
+            onClick={() => { setScroll(null); setHover(null); }}
+            disabled={end === null}
+            className={`px-1.5 py-0.5 rounded text-[11px] font-medium transition-colors ${
+              end === null
+                ? "bg-[var(--color-accent)] text-white cursor-default"
+                : "text-[var(--color-accent)] hover:bg-[var(--color-accent)]/10"
+            }`}
+            title={end === null ? "Showing the live window" : "Back to the live window"}
+          >
+            Live
+          </button>
           <button
             onClick={() => scrollBy(windowSeconds / 2)}
             disabled={end === null}
@@ -753,15 +760,6 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
           >
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
-          {end !== null && (
-            <button
-              onClick={() => { setScroll(null); setHover(null); }}
-              className="px-1.5 py-0.5 rounded text-[11px] font-medium text-[var(--color-accent)] hover:bg-[var(--color-accent)]/10"
-              title="Back to the live window"
-            >
-              Live
-            </button>
-          )}
         </div>
         <div className="flex gap-0.5 rounded border border-[var(--color-border)] p-0.5">
           <button
@@ -973,6 +971,15 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
             </div>
           )}
         </>
+      )}
+
+      {end !== null && (
+        <div
+          data-history-window
+          className="mt-1 text-center text-[11px] tabular-nums text-[var(--color-text-muted)]"
+        >
+          {formatWindowEdge(end - windowSeconds, range)} → {formatWindowEdge(end, range)}
+        </div>
       )}
     </div>
   );
