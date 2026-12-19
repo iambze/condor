@@ -19,7 +19,11 @@ from pathlib import Path
 
 import pytest
 
-from condor.fetchers.portfolio import PORTFOLIO_HISTORY_RANGES, fetch_portfolio_history
+from condor.fetchers.portfolio import (
+    PORTFOLIO_HISTORY_RANGES,
+    PORTFOLIO_HISTORY_WARM_RANGES,
+    fetch_portfolio_history,
+)
 from condor.server_data_service import (
     _DEFAULTS,
     CacheKey,
@@ -213,7 +217,15 @@ def test_per_range_ttls_survived_the_move():
 
     assert {
         rk: defaults.ttl_for({"range_key": rk}) for rk in PORTFOLIO_HISTORY_RANGES
-    } == {"1D": 120, "1W": 600, "1M": 3600, "3M": 7200}
+    } == {
+        "6H": 120,
+        "12H": 120,
+        "1D": 120,
+        "1W": 600,
+        "1M": 3600,
+        "3M": 7200,
+        "1Y": 14400,
+    }
 
 
 # ── the lifecycle ws_manager drives ──
@@ -222,7 +234,7 @@ def test_per_range_ttls_survived_the_move():
 def _history_keys(server: str) -> list[CacheKey]:
     return [
         CacheKey.make(server, ServerDataType.PORTFOLIO_HISTORY, range_key=rk)
-        for rk in PORTFOLIO_HISTORY_RANGES
+        for rk in PORTFOLIO_HISTORY_WARM_RANGES
     ]
 
 
@@ -277,9 +289,9 @@ def test_poll_starts_with_the_portfolio_subscriber_and_stops_with_it(env):
     subscribed, primed, polled, after_unsub, final, sds = asyncio.run(_drive())
 
     # One key per range, plus the PORTFOLIO subscription itself.
-    assert subscribed == len(PORTFOLIO_HISTORY_RANGES) + 1
-    assert primed == len(PORTFOLIO_HISTORY_RANGES), "every range primed on subscribe"
-    assert polled == primed + len(PORTFOLIO_HISTORY_RANGES), "poll must be running"
+    assert subscribed == len(PORTFOLIO_HISTORY_WARM_RANGES) + 1
+    assert primed == len(PORTFOLIO_HISTORY_WARM_RANGES), "every range primed on subscribe"
+    assert polled == primed + len(PORTFOLIO_HISTORY_WARM_RANGES), "poll must be running"
     assert final == after_unsub, "poll must stop once the last subscriber leaves"
     assert not any(k in sds._subscriptions for k in _history_keys("srv"))
 
@@ -306,7 +318,7 @@ def test_history_subscriptions_poll_each_range_at_its_own_ttl(env):
     intervals = asyncio.run(_drive())
 
     assert intervals == {
-        rk: [defaults.ttl_for({"range_key": rk})] for rk in PORTFOLIO_HISTORY_RANGES
+        rk: [defaults.ttl_for({"range_key": rk})] for rk in PORTFOLIO_HISTORY_WARM_RANGES
     }
     # And that is the concrete cadence: 1D unchanged, the rest much rarer.
     assert {rk: iv[0] for rk, iv in intervals.items()} == {
@@ -319,7 +331,9 @@ def test_history_subscriptions_poll_each_range_at_its_own_ttl(env):
 
 def _ranges_fetched(client: FakeClient, since: int) -> set[str]:
     """Which range windows the client was asked for after call ``since``."""
-    by_candle = {candle: rk for rk, (_, candle) in PORTFOLIO_HISTORY_RANGES.items()}
+    by_candle = {
+        PORTFOLIO_HISTORY_RANGES[rk][1]: rk for rk in PORTFOLIO_HISTORY_WARM_RANGES
+    }
     return {by_candle[c["interval"]] for c in client.history_calls[since:]}
 
 
@@ -347,7 +361,7 @@ def test_a_slow_range_is_not_refetched_on_the_fast_range_cadence(env):
     after_2min, after_2h = asyncio.run(_drive())
 
     assert after_2min == {"1D"}, "only the 1D window is stale after two minutes"
-    assert after_2h == set(PORTFOLIO_HISTORY_RANGES), "every window is due after 2h"
+    assert after_2h == set(PORTFOLIO_HISTORY_WARM_RANGES), "every window is due after 2h"
 
 
 def test_expired_slow_range_refreshes_on_an_explicit_request(env):
@@ -368,7 +382,7 @@ def test_expired_slow_range_refreshes_on_an_explicit_request(env):
 
     primed, fetched, resp = asyncio.run(_drive())
 
-    assert primed == len(PORTFOLIO_HISTORY_RANGES)
+    assert primed == len(PORTFOLIO_HISTORY_WARM_RANGES)
     assert fetched == {"3M"}, "the explicit read refetches its own range on the spot"
     assert [p.total_usd for p in resp.points] == [150.0, 160.0]
 
@@ -393,8 +407,8 @@ def test_second_subscriber_does_not_spawn_a_duplicate_poll(env):
 
     primed, per_tick, sds = asyncio.run(_drive())
 
-    assert primed == len(PORTFOLIO_HISTORY_RANGES), "no second priming round"
-    assert per_tick == len(PORTFOLIO_HISTORY_RANGES), "one fetch per range per tick"
+    assert primed == len(PORTFOLIO_HISTORY_WARM_RANGES), "no second priming round"
+    assert per_tick == len(PORTFOLIO_HISTORY_WARM_RANGES), "one fetch per range per tick"
     for key in _history_keys("srv"):
         assert list(sds._subscriptions[key]) == ["ws_manager"]
 
@@ -481,3 +495,9 @@ def test_an_answered_history_is_online(env):
 
     assert resp.server_online is True
     assert resp.error_hint is None
+
+
+def test_on_demand_windows_are_not_kept_warm():
+    """6H, 12H and 1Y are fetched when opened, not polled for every client."""
+    assert set(PORTFOLIO_HISTORY_WARM_RANGES) < set(PORTFOLIO_HISTORY_RANGES)
+    assert {"6H", "12H", "1Y"}.isdisjoint(PORTFOLIO_HISTORY_WARM_RANGES)
