@@ -65,7 +65,12 @@ def _get_start_menu_keyboard(is_admin: bool = False) -> InlineKeyboardMarkup:
         ],
     ]
     if is_admin:
-        keyboard.append([InlineKeyboardButton("👑 Admin", callback_data="start:admin")])
+        keyboard.append(
+            [
+                InlineKeyboardButton("👑 Admin", callback_data="start:admin"),
+                InlineKeyboardButton("💾 Backup", callback_data="config_backup"),
+            ]
+        )
     keyboard.append([InlineKeyboardButton("❌ Cancel", callback_data="start:cancel")])
     return InlineKeyboardMarkup(keyboard)
 
