@@ -131,13 +131,29 @@ async def fetch_portfolio(client, **_kw) -> Any:
     return await client.portfolio.get_state()
 
 
-async def fetch_portfolio_history(client, range_key: str = "1D", **_kw) -> Any:
-    """Fetch the raw portfolio history snapshots for one range window."""
+async def fetch_portfolio_history(
+    client, range_key: str = "1D", end_time: Optional[int] = None, **_kw
+) -> Any:
+    """Fetch the raw portfolio history snapshots for one range window.
+
+    The window ends at ``end_time`` (unix seconds), or now when it is None.
+
+    Hummingbot API reads ``start_time``/``end_time`` as *milliseconds*
+    (``datetime.fromtimestamp(t / 1000)``) although its client documents
+    seconds. Sent in seconds, the bound lands in January 1970 and filters
+    nothing, so every window got the same newest 500 snapshots -- 6H, 12H and
+    1D all drew the same ~42 hours.
+    """
     range_seconds, interval = PORTFOLIO_HISTORY_RANGES[range_key]
-    start_time = int(time.time()) - range_seconds
-    return await client.portfolio.get_history(
-        start_time=start_time, interval=interval, limit=500
-    )
+    end = int(end_time) if end_time is not None else int(time.time())
+    kwargs: Dict[str, Any] = {
+        "start_time": (end - range_seconds) * 1000,
+        "interval": interval,
+        "limit": 500,
+    }
+    if end_time is not None:
+        kwargs["end_time"] = end * 1000
+    return await client.portfolio.get_history(**kwargs)
 
 
 async def fetch_portfolio_refreshed(client, **_kw) -> Any:
