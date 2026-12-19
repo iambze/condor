@@ -2,6 +2,7 @@ import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-quer
 import {
   AlertCircle,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Wallet,
   BarChart3,
@@ -32,6 +33,7 @@ import {
 } from "@/lib/api";
 import { formatCurrency, formatCurrencyPnl, formatCurrencyVolume, isExecutorActive } from "@/lib/formatters";
 import { ACTIVE_ORDERS_REFETCH_MS } from "@/lib/activeOrders";
+import { shiftHistoryEnd } from "@/lib/historyScroll";
 import { agentsQuery, EXECUTORS_REFETCH_MS, executorsQuery } from "@/lib/queryClient";
 import { getThemeColors } from "@/lib/theme-colors";
 
@@ -85,6 +87,18 @@ function isTimePeriod(p: string | null): p is TimePeriod {
 }
 /** Windows short enough that the chart's axis reads in hours. */
 const INTRADAY_PERIODS: readonly string[] = ["6H", "12H", "1D"];
+
+/** Window length of each period, in seconds (mirrors PORTFOLIO_HISTORY_RANGES). */
+const PERIOD_SECONDS: Record<string, number> = {
+  "6H": 21600,
+  "12H": 43200,
+  "1D": 86400,
+  "1W": 604800,
+  "1M": 2592000,
+  "3M": 7776000,
+  "1Y": 31536000,
+};
+
 /** Warmed on page load; the others are fetched when picked. */
 const PREFETCH_PERIODS = ["1D", "1W", "1M"] as const;
 
@@ -471,6 +485,13 @@ function formatAxisTime(ts: number, range: string) {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+function formatWindowEdge(ts: number, range: string) {
+  const d = new Date(ts * 1000);
+  if (INTRADAY_PERIODS.includes(range) || range === "1W")
+    return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "2-digit" });
+}
+
 function formatTooltipDate(ts: number, range: string) {
   const d = new Date(ts * 1000);
   if (INTRADAY_PERIODS.includes(range) || range === "1W")
@@ -485,6 +506,23 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
   const [hover, setHover] = useState<{ x: number; point: PortfolioHistoryPoint } | null>(null);
   const queryClient = useQueryClient();
 
+  // Scrolling back in time. Remembered with the range it was set for, so
+  // switching period starts again from the live window.
+  const [scroll, setScroll] = useState<{ range: string; end: number } | null>(null);
+  const end = scroll?.range === range ? scroll.end : null;
+  const windowSeconds = PERIOD_SECONDS[range] ?? 86400;
+  const scrollBy = useCallback(
+    (deltaSeconds: number) => {
+      const next = shiftHistoryEnd(end, deltaSeconds, Date.now() / 1000);
+      setScroll(next === null ? null : { range, end: next });
+      setHover(null);
+    },
+    [end, range],
+  );
+  // Drag-to-pan: the drawn series follows the pointer and the new window is
+  // fetched on release.
+  const [drag, setDrag] = useState<{ startX: number; dx: number } | null>(null);
+
   useEffect(() => {
     if (!server) return;
     PREFETCH_PERIODS.forEach((r) => {
@@ -496,11 +534,16 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
     });
   }, [server, queryClient]);
 
+  // The live window keeps the key the prefetch warms. A scrolled-back window
+  // is history that no longer changes: no polling, and the previous window
+  // stays drawn while the next one loads instead of flashing "Loading...".
   const { data, isLoading, isError: historyFailed, refetch } = useQuery({
-    queryKey: ["portfolio-history", server, range],
-    queryFn: () => api.getPortfolioHistory(server, range),
+    queryKey: end === null ? ["portfolio-history", server, range] : ["portfolio-history", server, range, end],
+    queryFn: () => api.getPortfolioHistory(server, range, false, end),
     enabled: !!server,
-    refetchInterval: 60000,
+    refetchInterval: end === null ? 60000 : false,
+    placeholderData: (prev, prevQuery) =>
+      prevQuery && prevQuery.queryKey[1] === server && prevQuery.queryKey[2] === range ? prev : undefined,
   });
 
   const {
@@ -508,10 +551,12 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
     isError: breakdownRejected,
     refetch: refetchBreakdown,
   } = useQuery({
-    queryKey: ["portfolio-history-breakdown", server, range],
-    queryFn: () => api.getPortfolioHistory(server, range, true),
+    queryKey: ["portfolio-history-breakdown", server, range, end],
+    queryFn: () => api.getPortfolioHistory(server, range, true, end),
     enabled: !!server && wantStacked,
-    refetchInterval: 60000,
+    refetchInterval: end === null ? 60000 : false,
+    placeholderData: (prev, prevQuery) =>
+      prevQuery && prevQuery.queryKey[1] === server && prevQuery.queryKey[2] === range ? prev : undefined,
   });
   // The route reports an unreachable server in band (`server_online: false`
   // with no points), which resolves the query: a failure `isError` alone
@@ -622,11 +667,33 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
   const stackedAreas = stackedAreaPaths.map((area, ti) => ({ ...area, color: chartColors[ti % chartColors.length] }));
 
   // Handle mouse move
+  const svgX = (e: React.MouseEvent<SVGSVGElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return ((e.clientX - rect.left) / rect.width) * W;
+  };
+  const handleMouseDown = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (e.button !== 0 || points.length === 0) return;
+    e.preventDefault();
+    setDrag({ startX: svgX(e), dx: 0 });
+    setHover(null);
+  };
+  const endDrag = () => {
+    if (!drag) return;
+    setDrag(null);
+    // A click (or a twitch) is not a scroll.
+    if (Math.abs(drag.dx) < 4) return;
+    // Dragging right pulls older data into view: the window moves back.
+    scrollBy(-(drag.dx / plotW) * windowSeconds);
+  };
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
     if (points.length === 0) return;
-    const svg = e.currentTarget;
-    const rect = svg.getBoundingClientRect();
-    const mouseX = ((e.clientX - rect.left) / rect.width) * W;
+    if (drag) {
+      const dx = svgX(e) - drag.startX;
+      // Never past now: the live window cannot be dragged into the future.
+      setDrag({ ...drag, dx: end === null ? Math.max(0, dx) : dx });
+      return;
+    }
+    const mouseX = svgX(e);
     const ts = minTs + ((mouseX - PAD.left) / plotW) * tsRange;
 
     let closest = points[0];
@@ -649,10 +716,53 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
   const tooltipH = stacked && hoverTokenEntries.length > 0 ? 28 + hoverTokenEntries.length * 16 : 40;
   const tooltipW = stacked && hoverTokenEntries.length > 0 ? 150 : 108;
 
+  // The first snapshot sits well after the window opens: there is nothing
+  // older to scroll back to (the history starts there, or this window is empty).
+  const windowStart = (end ?? Date.now() / 1000) - windowSeconds;
+  const atHistoryStart =
+    !isLoading && (rawPoints.length === 0 || rawPoints[0].timestamp - windowStart > windowSeconds * 0.1);
+  const navBtn =
+    "p-1 rounded transition-colors text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-30 disabled:hover:text-[var(--color-text-muted)] disabled:cursor-not-allowed";
+
   return (
     <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4 h-full">
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-sm font-medium text-[var(--color-text-muted)]">Portfolio Evolution</h3>
+        <div className="flex items-center gap-2">
+        <div data-history-scroll className="flex items-center gap-0.5 rounded border border-[var(--color-border)] p-0.5">
+          <button
+            onClick={() => scrollBy(-windowSeconds / 2)}
+            disabled={atHistoryStart}
+            className={navBtn}
+            title="Earlier"
+            aria-label="Scroll back in time"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+          {end !== null && (
+            <span data-history-window className="px-1 text-[11px] tabular-nums text-[var(--color-text-muted)]">
+              {formatWindowEdge(end - windowSeconds, range)} → {formatWindowEdge(end, range)}
+            </span>
+          )}
+          <button
+            onClick={() => scrollBy(windowSeconds / 2)}
+            disabled={end === null}
+            className={navBtn}
+            title="Later"
+            aria-label="Scroll forward in time"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+          {end !== null && (
+            <button
+              onClick={() => { setScroll(null); setHover(null); }}
+              className="px-1.5 py-0.5 rounded text-[11px] font-medium text-[var(--color-accent)] hover:bg-[var(--color-accent)]/10"
+              title="Back to the live window"
+            >
+              Live
+            </button>
+          )}
+        </div>
         <div className="flex gap-0.5 rounded border border-[var(--color-border)] p-0.5">
           <button
             onClick={() => setStacked(false)}
@@ -668,6 +778,7 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
           >
             <Layers className="h-3.5 w-3.5" />
           </button>
+        </div>
         </div>
       </div>
 
@@ -685,7 +796,7 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
         />
       ) : points.length === 0 ? (
         <div className="flex items-center justify-center h-[250px] text-[var(--color-text-muted)] text-sm">
-          No history data available
+          {end !== null ? "No history in this window" : "No history data available"}
         </div>
       ) : (
         <>
@@ -706,11 +817,16 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
           <svg
             viewBox={`0 0 ${W} ${H}`}
             width="100%"
-            className="overflow-visible"
+            className={`overflow-visible select-none ${drag ? "cursor-grabbing" : "cursor-grab"}`}
+            onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
-            onMouseLeave={() => setHover(null)}
+            onMouseUp={endDrag}
+            onMouseLeave={() => { setHover(null); endDrag(); }}
           >
             <defs>
+              <clipPath id="portfolioPlotClip">
+                <rect x={PAD.left} y={0} width={plotW} height={PAD.top + plotH} />
+              </clipPath>
               <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="var(--color-accent)" stopOpacity="0.3" />
                 <stop offset="100%" stopColor="var(--color-accent)" stopOpacity="0.02" />
@@ -755,6 +871,8 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
               </text>
             ))}
 
+            <g clipPath="url(#portfolioPlotClip)">
+            <g transform={drag ? `translate(${drag.dx}, 0)` : undefined}>
             {stacked ? (
               <>
                 {/* Stacked area fills (render bottom-to-top, so reverse for correct layering) */}
@@ -770,6 +888,8 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
                 <path d={linePath} fill="none" stroke="var(--color-accent)" strokeWidth="2" />
               </>
             )}
+            </g>
+            </g>
 
             {/* Hover elements */}
             {hover && (
