@@ -105,7 +105,15 @@ _DEFAULTS: Dict[ServerDataType, DataTypeDefaults] = {
         ttl=120,
         ttl_by_param=(
             "range_key",
-            {"1D": 120, "1W": 600, "1M": 3600, "3M": 7200},
+            {
+                "6H": 120,
+                "12H": 120,
+                "1D": 120,
+                "1W": 600,
+                "1M": 3600,
+                "3M": 7200,
+                "1Y": 14400,
+            },
         ),
     ),
     ServerDataType.PRICES: DataTypeDefaults(interval=3, ttl=30),
