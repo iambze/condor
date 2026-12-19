@@ -19,6 +19,7 @@ import { AccountMenu } from "./AccountMenu";
 import { CurrencySelector } from "./CurrencySelector";
 import { NotificationBell } from "./NotificationBell";
 import { GatewayIndicator } from "./GatewayIndicator";
+import { HostIndicator } from "./HostIndicator";
 import { ServerSelector } from "./ServerSelector";
 
 /**
@@ -154,6 +155,7 @@ function AppShellBody() {
         <div className="ml-3 flex shrink-0 items-center gap-2 lg:gap-3">
           <ServerSelector />
           <GatewayIndicator />
+          <HostIndicator />
           <CurrencySelector />
 
           <div className="flex items-center gap-1">
