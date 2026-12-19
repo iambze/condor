@@ -35,7 +35,12 @@ def _get_start_menu_keyboard(is_admin: bool = False) -> InlineKeyboardMarkup:
         ],
     ]
     if is_admin:
-        keyboard.append([InlineKeyboardButton("👑 Admin", callback_data="start:admin")])
+        keyboard.append(
+            [
+                InlineKeyboardButton("👑 Admin", callback_data="start:admin"),
+                InlineKeyboardButton("💾 Backup", callback_data="config_backup"),
+            ]
+        )
     keyboard.append([InlineKeyboardButton("❌ Cancel", callback_data="start:cancel")])
     return InlineKeyboardMarkup(keyboard)
 
@@ -184,6 +189,10 @@ async def config_callback_handler(
         await handle_api_keys_callback(update, context)
     elif query.data == "config_gateway" or query.data.startswith("gateway_"):
         await handle_gateway_callback(update, context)
+    elif query.data.startswith("config_backup"):
+        from handlers.config.backup import handle_backup_callback
+
+        await handle_backup_callback(update, context)
     elif query.data == "config_admin" or query.data.startswith("admin:"):
         from handlers.admin import admin_callback_handler
 
