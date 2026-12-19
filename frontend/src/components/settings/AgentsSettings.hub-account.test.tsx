@@ -73,8 +73,8 @@ beforeEach(() => {
     vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
       requests.push({ url, method });
-      if (url.endsWith("/api/v1/admin/people")) {
-        return isAdmin ? json([]) : json({ detail: "admin only" }, 403);
+      if (url.endsWith("/api/v1/auth/me")) {
+        return json({ id: 1, role: isAdmin ? "admin" : "user" });
       }
       if (method === "GET" && url === "/api/v1/settings/hub-device") {
         hubDeviceCallCount += 1;
@@ -151,7 +151,7 @@ it("mounts no admin-only query for a non-admin seat", async () => {
       </QueryClientProvider>,
     );
   });
-  await waitFor(() => requests.some((r) => r.url.endsWith("/api/v1/admin/people")));
+  await waitFor(() => requests.some((r) => r.url.endsWith("/api/v1/auth/me")));
   for (let i = 0; i < 10; i++) {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0));
