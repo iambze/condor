@@ -39,8 +39,24 @@ _SDS_OFFSET_PREFIX = "__sds_offset__"
 # age far more than the day's. The floor matters because computing one of these
 # walks the whole executor history: without it, every browser tab polling the
 # strip would re-walk it.
-_PERIOD_SECONDS: dict[str, int] = {"1D": 86400, "1W": 7 * 86400, "1M": 30 * 86400}
-_PERIOD_TTLS: dict[str, int] = {"1D": 60, "1W": 300, "1M": 900}
+_PERIOD_SECONDS: dict[str, int] = {
+    "6H": 6 * 3600,
+    "12H": 12 * 3600,
+    "1D": 86400,
+    "1W": 7 * 86400,
+    "1M": 30 * 86400,
+    "3M": 90 * 86400,
+    "1Y": 365 * 86400,
+}
+_PERIOD_TTLS: dict[str, int] = {
+    "6H": 60,
+    "12H": 60,
+    "1D": 60,
+    "1W": 300,
+    "1M": 900,
+    "3M": 1800,
+    "1Y": 3600,
+}
 
 # (server, period) -> (computed_at, summary). Bounded by servers x periods.
 _summary_cache: dict[tuple[str, str], tuple[float, ExecutorPeriodSummary]] = {}
@@ -298,7 +314,7 @@ async def _walk_and_summarize(server: str, client) -> dict[str, ExecutorPeriodSu
 @router.get("/servers/{name}/executors/summary", response_model=ExecutorPeriodSummary)
 async def executors_summary(
     name: str,
-    period: str = Query(default="1D", description="Window: 1D, 1W or 1M"),
+    period: str = Query(default="1D", description="Window: 6H, 12H, 1D, 1W, 1M, 3M or 1Y"),
     user: WebUser = Depends(require_server_access),
 ):
     """PnL, volume and executor count over a period, across the whole history.

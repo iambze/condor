@@ -21,7 +21,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 # (and patch ``ws_manager.dex_candles``) through this module.
 from condor import dex_candles  # noqa: F401
 from condor.asyncutil import TaskSet
-from condor.fetchers.portfolio import PORTFOLIO_HISTORY_RANGES
+from condor.fetchers.portfolio import PORTFOLIO_HISTORY_WARM_RANGES
 from condor.server_data_service import CacheKey, ServerDataType, get_server_data_service
 from condor.web.auth import decode_jwt, is_active_user
 from condor.web.streams.candles import (  # noqa: F401
@@ -530,7 +530,7 @@ class WebSocketManager(CandleStreamsMixin, HummingbotStreamsMixin):
                     e,
                 )
 
-        await asyncio.gather(*[_sub(rk) for rk in PORTFOLIO_HISTORY_RANGES])
+        await asyncio.gather(*[_sub(rk) for rk in PORTFOLIO_HISTORY_WARM_RANGES])
 
         if channel not in self._sds_subscriptions:
             self._unsubscribe_portfolio_history(server_name)
@@ -542,7 +542,7 @@ class WebSocketManager(CandleStreamsMixin, HummingbotStreamsMixin):
         ends the history refresh.
         """
         sds = get_server_data_service()
-        for range_key in PORTFOLIO_HISTORY_RANGES:
+        for range_key in PORTFOLIO_HISTORY_WARM_RANGES:
             sds.unsubscribe(
                 CacheKey.make(
                     server_name,

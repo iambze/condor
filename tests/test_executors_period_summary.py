@@ -20,6 +20,7 @@ from fastapi import HTTPException
 from condor.fetchers.executors import EXECUTORS_PAGE_SIZE, summarize_executors_by_quote
 from condor.web.models import WebUser
 from condor.web.routes.executors import (
+    _PERIOD_SECONDS,
     _summary_cache,
     _summary_walks,
     executors_summary,
@@ -296,7 +297,7 @@ def test_every_period_is_totalled_from_a_single_walk(summary_env):
     _summary("1M")
 
     assert client.walks == 1, "each period switch re-walked the whole history"
-    assert set(_summary_cache) == {("srv", p) for p in ("1D", "1W", "1M")}
+    assert set(_summary_cache) == {("srv", p) for p in _PERIOD_SECONDS}
 
 
 def test_the_windows_computed_together_match_the_windows_computed_apart(summary_env):
@@ -425,7 +426,7 @@ def test_an_unknown_period_is_a_bad_request(summary_env):
     summary_env([], {})
 
     with pytest.raises(HTTPException) as exc:
-        _summary("1Y")
+        _summary("2W")
 
     assert exc.value.status_code == 400
 
