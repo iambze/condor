@@ -6,6 +6,7 @@ import {
   Wallet,
   BarChart3,
   Layers,
+  ListOrdered,
   ArrowUpRight,
   ArrowDownRight,
 } from "lucide-react";
@@ -14,6 +15,7 @@ import { useSearchParams } from "react-router-dom";
 
 import { ChartState } from "@/components/charts/ChartState";
 import { NoServerCard } from "@/components/NoServerCard";
+import { OrdersTab } from "@/components/portfolio/OrdersTab";
 import { PositionsTab } from "@/components/portfolio/PositionsTab";
 import { useLpPositions } from "@/hooks/useLpPositions";
 import { useRates } from "@/hooks/useRates";
@@ -29,6 +31,7 @@ import {
   type PortfolioHistoryResponse,
 } from "@/lib/api";
 import { formatCurrency, formatCurrencyPnl, formatCurrencyVolume, isExecutorActive } from "@/lib/formatters";
+import { ACTIVE_ORDERS_REFETCH_MS } from "@/lib/activeOrders";
 import { agentsQuery, EXECUTORS_REFETCH_MS, executorsQuery } from "@/lib/queryClient";
 import { getThemeColors } from "@/lib/theme-colors";
 
@@ -70,7 +73,20 @@ function getChartColors() {
 
 // ── KPI helpers ──
 
-const TIME_PERIODS = ["1D", "1W", "1M"] as const;
+const TIME_PERIODS = ["6H", "12H", "1D", "1W", "1M", "3M", "1Y"] as const;
+type TimePeriod = (typeof TIME_PERIODS)[number];
+const DEFAULT_PERIOD: TimePeriod = "1W";
+/** The API keys a day "1D"; the selector reads it as the 24h it is. */
+function periodLabel(p: string): string {
+  return p === "1D" ? "24H" : p;
+}
+function isTimePeriod(p: string | null): p is TimePeriod {
+  return !!p && (TIME_PERIODS as readonly string[]).includes(p);
+}
+/** Windows short enough that the chart's axis reads in hours. */
+const INTRADAY_PERIODS: readonly string[] = ["6H", "12H", "1D"];
+/** Warmed on page load; the others are fetched when picked. */
+const PREFETCH_PERIODS = ["1D", "1W", "1M"] as const;
 
 // ── Unified Dashboard Strip ──
 
@@ -205,7 +221,7 @@ function DashboardStrip({
           mainValue={formatCurrency(convertFromUsd(totalUsd), currencySymbol)}
           pnl={portfolioPnl != null ? convertFromUsd(portfolioPnl) : undefined}
           // A change in *value*, not a PnL: a deposit moves it as much as a trade.
-          pnlTitle={`Change in portfolio value over ${period}, deposits and withdrawals included`}
+          pnlTitle={`Change in portfolio value over ${periodLabel(period)}, deposits and withdrawals included`}
           details={`${totalTokens} assets · ${connectorCount} connector${connectorCount !== 1 ? "s" : ""}`}
           currencySymbol={currencySymbol}
         />
@@ -228,10 +244,10 @@ function DashboardStrip({
           pnl={execStats ? convertFromUsd(execStats.pnl) : undefined}
           details={
             execStats
-              ? `${execStats.count} in ${period} · vol ${formatCurrencyVolume(convertFromUsd(execStats.volume), currencySymbol)}${execStats.converted ? "" : " ⚠"}`
+              ? `${execStats.count} in ${periodLabel(period)} · vol ${formatCurrencyVolume(convertFromUsd(execStats.volume), currencySymbol)}${execStats.converted ? "" : " ⚠"}`
               : execStatsFailed
-                ? `Could not load ${period}`
-                : `Loading ${period}…`
+                ? `Could not load ${periodLabel(period)}`
+                : `Loading ${periodLabel(period)}…`
           }
           currencySymbol={currencySymbol}
         />
@@ -252,7 +268,7 @@ function DashboardStrip({
             Keys and Servers used to sit under it: setup links in the middle of
             the numbers, and the top bar now says which server (and whether
             its Gateway is up). Both live in Settings. */}
-        <div className="col-span-2 flex flex-col justify-center gap-1 bg-[var(--color-surface)] px-2.5 py-2 shrink-0 sm:w-[100px]">
+        <div className="col-span-2 flex flex-col justify-center gap-1 bg-[var(--color-surface)] px-2.5 py-2 shrink-0 sm:w-auto">
           <div className="flex gap-0.5 rounded-md border border-[var(--color-border)] p-0.5 bg-[var(--color-bg)] w-full justify-center">
             {TIME_PERIODS.map((p) => (
               <button
@@ -264,7 +280,7 @@ function DashboardStrip({
                     : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
                 }`}
               >
-                {p}
+                {periodLabel(p)}
               </button>
             ))}
           </div>
@@ -448,14 +464,16 @@ function ConnectorRow({
 
 function formatAxisTime(ts: number, range: string) {
   const d = new Date(ts * 1000);
-  if (range === "1D") return d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (INTRADAY_PERIODS.includes(range))
+    return d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
   if (range === "1W") return d.toLocaleDateString("en-US", { weekday: "short" });
+  if (range === "1Y") return d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
 function formatTooltipDate(ts: number, range: string) {
   const d = new Date(ts * 1000);
-  if (range === "1D")
+  if (INTRADAY_PERIODS.includes(range) || range === "1W")
     return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
@@ -469,7 +487,7 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
 
   useEffect(() => {
     if (!server) return;
-    TIME_PERIODS.forEach((r) => {
+    PREFETCH_PERIODS.forEach((r) => {
       queryClient.prefetchQuery({
         queryKey: ["portfolio-history", server, r],
         queryFn: () => api.getPortfolioHistory(server, r),
@@ -842,22 +860,33 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
 
 // ── Main Portfolio Page ──
 
-/** Assets is what you hold; Positions is what you are in. */
-type PortfolioTab = "assets" | "positions";
+/** Assets is what you hold; Positions is what you are in; Orders is what is resting. */
+type PortfolioTab = "assets" | "positions" | "orders";
 
 export function Portfolio() {
   const { server } = useServer();
   const queryClient = useQueryClient();
-  const [period, setPeriod] = useState<string>("1W");
-
-  // A tab is a real address here (Bots.tsx idiom): the default clears the param
-  // rather than writing it, so `/portfolio` stays the canonical URL for Assets.
+  // Tab and period are real addresses here (Bots.tsx idiom): a default clears
+  // its param rather than writing it, so `/portfolio` stays the canonical URL
+  // for Assets over the default period, and a reload keeps what was picked.
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab: PortfolioTab = searchParams.get("tab") === "positions" ? "positions" : "assets";
-  const setTab = (next: PortfolioTab) => {
-    if (next === "assets") setSearchParams({}, { replace: true });
-    else setSearchParams({ tab: next }, { replace: true });
-  };
+  const rawTab = searchParams.get("tab");
+  const tab: PortfolioTab = rawTab === "positions" || rawTab === "orders" ? rawTab : "assets";
+  const rawPeriod = searchParams.get("period");
+  const period: TimePeriod = isTimePeriod(rawPeriod) ? rawPeriod : DEFAULT_PERIOD;
+  const setParam = (key: string, value: string | null) =>
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value === null) next.delete(key);
+        else next.set(key, value);
+        return next;
+      },
+      { replace: true },
+    );
+  const setTab = (next: PortfolioTab) => setParam("tab", next === "assets" ? null : next);
+  const setPeriod = (next: string) =>
+    setParam("period", next === DEFAULT_PERIOD || !isTimePeriod(next) ? null : next);
 
   const { data, isLoading, error, isPlaceholderData } = useQuery({
     queryKey: ["portfolio", server],
@@ -951,6 +980,18 @@ export function Portfolio() {
     ],
     [positionsData],
   );
+
+  // Open orders across every connector — the same cache entry as the Trade
+  // page's Orders tab. Polled at the Trade cadence while the tab is showing,
+  // slowly otherwise since only the badge depends on it there.
+  const { data: ordersData, isLoading: isLoadingOrders } = useQuery({
+    queryKey: ["active-orders", server],
+    queryFn: () => api.getActiveOrders(server!),
+    enabled: !!server,
+    refetchInterval: tab === "orders" ? ACTIVE_ORDERS_REFETCH_MS : 60_000,
+    staleTime: ACTIVE_ORDERS_REFETCH_MS / 2,
+  });
+  const openOrders = ordersData?.orders ?? [];
 
   // Liquidity — shared with the /dex strip, and deliberately not derived from
   // the unfiltered executors cache below (see the hook).
@@ -1119,7 +1160,7 @@ export function Portfolio() {
         )}
       </div>
 
-      {/* Assets | Positions — the header above describes the whole portfolio,
+      {/* Assets | Positions | Orders — the header above describes the whole portfolio,
           so it stays above the split. */}
       <div className="flex items-center gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-1 w-fit">
         {([
@@ -1131,6 +1172,12 @@ export function Portfolio() {
             // A flash of `(0)` on a portfolio that has seven positions is worse
             // than a beat of no badge, so it waits for both queries.
             count: isLoadingHolds || isLoadingLp ? null : holds.length + lpPositions.length,
+          },
+          {
+            key: "orders" as const,
+            label: "Orders",
+            icon: ListOrdered,
+            count: isLoadingOrders ? null : openOrders.length,
           },
         ]).map(({ key, label, icon: Icon, count }) => (
           <button
@@ -1203,6 +1250,10 @@ export function Portfolio() {
           formatValue={formatValueDetailed}
           formatPnlValue={formatPnlValue}
         />
+      </div>
+
+      <div style={{ display: tab === "orders" ? undefined : "none" }}>
+        <OrdersTab orders={openOrders} isLoading={isLoadingOrders} error={ordersData?.error} />
       </div>
     </div>
   );
