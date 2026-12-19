@@ -341,7 +341,13 @@ describe("Portfolio history scrolling", () => {
   it("starts on the live window, which cannot go forward", async () => {
     await render("/portfolio?period=6H");
     expect(ariaButton("Scroll forward in time").disabled).toBe(true);
+    expect(button("Live").disabled).toBe(true);
     expect(windowLabel()).toBeNull();
+    // Live sits between the two arrows.
+    const order = [...container.querySelectorAll("[data-history-scroll] button")].map(
+      (b) => b.getAttribute("aria-label") ?? b.textContent,
+    );
+    expect(order).toEqual(["Scroll back in time", "Live", "Scroll forward in time"]);
   });
 
   it("goes back half a window, says which window it shows, and Live returns to now", async () => {
