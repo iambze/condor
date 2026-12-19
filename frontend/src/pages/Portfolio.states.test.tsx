@@ -28,6 +28,7 @@ const calls = vi.hoisted(() => ({
   getPortfolioHistory: vi.fn(),
   getConsolidatedPositions: vi.fn(),
   getAgents: vi.fn(),
+  getActiveOrders: vi.fn(),
 }));
 
 vi.mock("@/lib/api", () => ({ api: calls }));
@@ -55,13 +56,13 @@ declare global {
 let container: HTMLDivElement;
 let root: Root;
 
-async function render() {
+async function render(path = "/portfolio") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root.render(
       <QueryClientProvider client={qc}>
         <ServerContext.Provider value={{ server: "s1", setServer: () => {} }}>
-          <MemoryRouter>
+          <MemoryRouter initialEntries={[path]}>
             <Portfolio />
           </MemoryRouter>
         </ServerContext.Provider>
@@ -97,6 +98,7 @@ beforeEach(() => {
   calls.getPortfolioHistory.mockResolvedValue(history(100, 110));
   calls.getConsolidatedPositions.mockResolvedValue({ executor_positions: [], bot_positions: [] });
   calls.getAgents.mockResolvedValue([]);
+  calls.getActiveOrders.mockResolvedValue({ orders: [] });
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -249,5 +251,81 @@ describe("Portfolio period change", () => {
 
     expect(tile("Portfolio")).not.toContain("+$");
     expect(tile("Portfolio")).not.toContain("-$");
+  });
+});
+
+const button = (text: string) =>
+  [...container.querySelectorAll("button")].find((b) => b.textContent?.trim().startsWith(text));
+
+async function click(el: HTMLElement | undefined) {
+  if (!el) throw new Error("no such button");
+  await act(async () => el.click());
+  for (let i = 0; i < 4; i++) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  }
+}
+
+describe("Portfolio period selector", () => {
+  it("offers 6H to 1Y, with the day labelled 24H", async () => {
+    await render();
+    const labels = [...container.querySelectorAll("button")].map((b) => b.textContent?.trim());
+    for (const p of ["6H", "12H", "24H", "1W", "1M", "3M", "1Y"]) expect(labels).toContain(p);
+    expect(labels).not.toContain("1H");
+  });
+
+  it("drives the executor totals and the history from the picked window", async () => {
+    await render();
+    await click(button("6H"));
+
+    expect(calls.getExecutorsSummary).toHaveBeenCalledWith("s1", "6H");
+    expect(calls.getPortfolioHistory).toHaveBeenCalledWith("s1", "6H");
+    expect(tile("Executors")).toContain("3 in 6H");
+  });
+
+  it("reads the window from the address, so a reload keeps it", async () => {
+    await render("/portfolio?period=1Y");
+    expect(calls.getExecutorsSummary).toHaveBeenCalledWith("s1", "1Y");
+    expect(tile("Executors")).toContain("3 in 1Y");
+  });
+
+  it("falls back to 1W on an unknown window", async () => {
+    await render("/portfolio?period=1H");
+    expect(tile("Executors")).toContain("3 in 1W");
+  });
+});
+
+describe("Portfolio Orders tab", () => {
+  it("counts and lists open orders from every connector", async () => {
+    calls.getActiveOrders.mockResolvedValue({
+      orders: [
+        {
+          order_id: "o1",
+          account_name: "master_account",
+          connector_name: "hyperliquid_perpetual",
+          trading_pair: "UNI-USD",
+          trade_type: "BUY",
+          order_type: "LIMIT",
+          amount: 10,
+          filled_amount: 0,
+          price: 4.2,
+          status: "OPEN",
+          created_at: null,
+        },
+      ],
+    });
+    await render("/portfolio?tab=orders");
+
+    expect(button("Orders")?.textContent).toContain("(1)");
+    const link = [...container.querySelectorAll("a")].find((a) => a.textContent === "UNI-USD");
+    expect(link?.getAttribute("href")).toBe("/trade?connector=hyperliquid_perpetual&pair=UNI-USD");
+    // Read-only: no cancel control on the Portfolio.
+    expect(button("Cancel")).toBeUndefined();
+  });
+
+  it("says when there are none", async () => {
+    await render("/portfolio?tab=orders");
+    expect(container.textContent).toContain("No open orders");
   });
 });
