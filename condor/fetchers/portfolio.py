@@ -13,11 +13,20 @@ logger = logging.getLogger(__name__)
 # manager (which subscribes one SDS key per range) need it, and neither layer
 # may import the other.
 PORTFOLIO_HISTORY_RANGES: Dict[str, Tuple[int, str]] = {
+    "6H": (21600, "5m"),
+    "12H": (43200, "5m"),
     "1D": (86400, "5m"),
     "1W": (604800, "1h"),
     "1M": (2592000, "4h"),
     "3M": (7776000, "1d"),
+    "1Y": (31536000, "1d"),
 }
+
+# The windows the dashboard socket keeps warm for every connected client. The
+# others (6H, 12H, 1Y) are fetched on demand when someone opens them and then
+# cached by their own TTL, so adding a window does not add a permanent poll
+# against the Hummingbot API.
+PORTFOLIO_HISTORY_WARM_RANGES: Tuple[str, ...] = ("1D", "1W", "1M", "3M")
 
 # Hyperliquid stable/quote symbols (perp margin reports "USD", spot holds "USDC").
 HL_STABLES = frozenset({"USD", "USDC"})
