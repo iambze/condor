@@ -18,6 +18,8 @@ vi.mock("@/lib/auth", () => ({
     logout,
   }),
 }));
+let adminSeat = false;
+vi.mock("@/hooks/useIsAdmin", () => ({ useIsAdmin: () => adminSeat }));
 vi.mock("@/components/ui/AnchoredMenu", () => ({
   AnchoredMenu: ({ open, children }: { open: boolean; children: ReactNode }) =>
     open ? <div>{children}</div> : null,
@@ -36,6 +38,7 @@ const onReportIssue = vi.fn();
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   logout.mockReset();
+  adminSeat = false;
   onReportIssue.mockReset();
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -90,6 +93,20 @@ describe("AccountMenu", () => {
     act(() => button("Report an issue")!.click());
     expect(onReportIssue).toHaveBeenCalledOnce();
     expect(button("Log out")).toBeUndefined();
+  });
+
+  it("offers the Host page to admins only (the top-bar indicator is hidden on phones)", () => {
+    open();
+    expect(button("Host")).toBeUndefined();
+    adminSeat = true;
+    act(() => {
+      root.render(
+        <MemoryRouter>
+          <AccountMenu onReportIssue={onReportIssue} />
+        </MemoryRouter>,
+      );
+    });
+    expect(button("Host")).toBeDefined();
   });
 
   it("logs out", () => {
