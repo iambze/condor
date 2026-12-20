@@ -55,13 +55,13 @@ function trade(over: Partial<HyperliquidClosedTrade>): HyperliquidClosedTrade {
 let container: HTMLDivElement;
 let root: Root;
 
-async function mount() {
+async function mount(extra: { sinceMs?: number; windowLabel?: string } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root.render(
       <MemoryRouter>
         <QueryClientProvider client={client}>
-          <ClosedTradesTab server="local" pair="WLD-USD" connector="hyperliquid_perpetual" active />
+          <ClosedTradesTab server="local" pair="WLD-USD" connector="hyperliquid_perpetual" active {...extra} />
         </QueryClientProvider>
       </MemoryRouter>,
     );
@@ -109,6 +109,34 @@ describe("ClosedTradesTab", () => {
     await mount();
     expect(document.querySelector('[data-testid="hl-wallet-form"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="closed-trade-row"]')).toBeNull();
+  });
+});
+
+describe("ClosedTradesTab display limit", () => {
+  const many = (n: number) =>
+    Array.from({ length: n }, (_, i) => trade({ oid: i + 1, time: 1_797_700_000_000 - i * 60_000 }));
+  const rows = () => document.querySelectorAll('[data-testid="closed-trade-row"]').length;
+  const more = () => document.querySelector<HTMLButtonElement>('[data-testid="closed-show-more"]');
+
+  it("shows 50 rows, adds 50 per Show more, and totals every trade read", async () => {
+    getClosed.mockResolvedValue({ address: "0x" + "ab".repeat(20), trades: many(120) });
+    await mount();
+    expect(rows()).toBe(50);
+    expect(document.querySelector('[data-testid="closed-totals"]')?.textContent).toContain("120 trades");
+    await act(async () => more()!.click());
+    expect(rows()).toBe(100);
+    await act(async () => more()!.click());
+    expect(rows()).toBe(120);
+    expect(more()).toBeNull();
+  });
+
+  it("keeps only the trades closed since sinceMs, under the window label", async () => {
+    getClosed.mockResolvedValue({ address: "0x" + "ab".repeat(20), trades: many(10) });
+    // The newest three: offsets 0, 1 and 2 minutes.
+    await mount({ sinceMs: 1_797_700_000_000 - 2 * 60_000, windowLabel: "7D" });
+    expect(rows()).toBe(3);
+    expect(document.querySelector('[data-testid="closed-totals"]')?.textContent).toContain("3 trades · 7D");
+    expect(more()).toBeNull();
   });
 });
 
