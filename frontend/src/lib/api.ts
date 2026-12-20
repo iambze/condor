@@ -1120,6 +1120,26 @@ export interface ActiveOrder {
   created_at?: string | null;
 }
 
+export interface HyperliquidClosedTrade {
+  time: number; // ms
+  coin: string;
+  trading_pair: string;
+  side: "LONG" | "SHORT";
+  size: number;
+  entry_price: number;
+  exit_price: number;
+  closed_pnl: number;
+  fee: number;
+  net_pnl: number;
+  liquidation: boolean;
+  oid: number | string | null;
+}
+
+export interface HyperliquidClosedTradesResponse {
+  address: string;
+  trades: HyperliquidClosedTrade[];
+}
+
 export interface ActiveOrdersResponse {
   orders: ActiveOrder[];
   /** Set when the Hummingbot API could not be read; `orders` is then empty. */
@@ -3720,6 +3740,17 @@ export const api = {
       { method: "DELETE" },
     );
   },
+
+  getHyperliquidClosedTrades: (server: string, days = 90) =>
+    apiFetch<HyperliquidClosedTradesResponse>(
+      `/api/v1/servers/${encodeURIComponent(server)}/hyperliquid/closed-trades?days=${days}`,
+    ),
+
+  setHyperliquidWallet: (server: string, address: string) =>
+    apiFetch<{ address: string }>(
+      `/api/v1/servers/${encodeURIComponent(server)}/hyperliquid/wallet`,
+      { method: "PUT", body: JSON.stringify({ address }) },
+    ),
 
   getActiveOrders: (server: string, connector?: string) =>
     apiFetch<ActiveOrdersResponse>(

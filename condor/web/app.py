@@ -27,6 +27,7 @@ from condor.web.routes import (
     conversations,
     dex,
     executors,
+    hyperliquid,
     market,
     meta,
     notifications,
@@ -196,6 +197,7 @@ def create_app() -> FastAPI:
     app.include_router(positions.router, prefix="/api/v1")
     app.include_router(backtesting.router, prefix="/api/v1")
     app.include_router(market.router, prefix="/api/v1")
+    app.include_router(hyperliquid.router, prefix="/api/v1")
     app.include_router(dex.router, prefix="/api/v1")
     app.include_router(meta.router, prefix="/api/v1")
     app.include_router(notifications.router, prefix="/api/v1")
