@@ -1,19 +1,26 @@
 import { useCallback, useSyncExternalStore } from "react";
 
-import { COLORBLIND_KEY, THEME_KEY } from "@/lib/sessionState";
+import { AMBIANCE_KEY, COLORBLIND_KEY, THEME_KEY } from "@/lib/sessionState";
 
 /**
- * Appearance is two independent choices:
+ * Appearance is three independent choices:
  *
  * - `theme` — light or dark. The top-bar toggle flips this and nothing else.
  * - `colorblind` — an accessibility palette (blue/orange instead of
  *   green/red, blue instead of gold) applied *on top of* either theme. It is
  *   chosen in Settings → Appearance, not cycled through from the top bar,
  *   where it used to read as a third theme.
+ * - `ambiance` — a mood (Techno, House…) that re-tints surfaces and swaps
+ *   the accent, in either theme. Gains/losses keep their colours, and the
+ *   colour-blind overlay still wins over it (index.css).
  *
- * On <html>: `data-theme="light|dark"` and, when on, `data-colorblind`.
+ * On <html>: `data-theme="light|dark"`, when on `data-colorblind`, and
+ * `data-ambiance` unless it is the default Condor look.
  */
 export type Theme = "dark" | "light";
+
+export const AMBIANCES = ["condor", "techno", "house", "disco", "funk", "rock", "reggae"] as const;
+export type Ambiance = (typeof AMBIANCES)[number];
 
 const THEMES: Theme[] = ["dark", "light"];
 
@@ -21,29 +28,40 @@ function getSystemTheme(): Theme {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
-function readStored(): { theme: Theme; colorblind: boolean } {
+function readAmbiance(): Ambiance {
+  const v = localStorage.getItem(AMBIANCE_KEY);
+  return v && (AMBIANCES as readonly string[]).includes(v) ? (v as Ambiance) : "condor";
+}
+
+function readStored(): State {
   const stored = localStorage.getItem(THEME_KEY);
   // Before appearance was split, colour-blind was a third, dark-based theme.
   // Carry that choice over as dark + colour-blind rather than dropping it.
   if (stored === "colorblind") {
     localStorage.setItem(THEME_KEY, "dark");
     localStorage.setItem(COLORBLIND_KEY, "1");
-    return { theme: "dark", colorblind: true };
+    return { theme: "dark", colorblind: true, ambiance: readAmbiance() };
   }
   const theme = stored && (THEMES as string[]).includes(stored) ? (stored as Theme) : getSystemTheme();
-  return { theme, colorblind: localStorage.getItem(COLORBLIND_KEY) === "1" };
+  return {
+    theme,
+    colorblind: localStorage.getItem(COLORBLIND_KEY) === "1",
+    ambiance: readAmbiance(),
+  };
 }
 
-type State = { theme: Theme; colorblind: boolean };
+type State = { theme: Theme; colorblind: boolean; ambiance: Ambiance };
 
 let current: State = readStored();
 const listeners = new Set<() => void>();
 
-function apply({ theme, colorblind }: State) {
+function apply({ theme, colorblind, ambiance }: State) {
   const root = document.documentElement;
   root.setAttribute("data-theme", theme);
   if (colorblind) root.setAttribute("data-colorblind", "");
   else root.removeAttribute("data-colorblind");
+  if (ambiance !== "condor") root.setAttribute("data-ambiance", ambiance);
+  else root.removeAttribute("data-ambiance");
 }
 
 function set(next: State) {
@@ -65,7 +83,7 @@ function getSnapshot(): State {
 apply(current);
 
 export function useTheme() {
-  const { theme, colorblind } = useSyncExternalStore(subscribe, getSnapshot);
+  const { theme, colorblind, ambiance } = useSyncExternalStore(subscribe, getSnapshot);
 
   const setTheme = useCallback((t: Theme) => {
     localStorage.setItem(THEME_KEY, t);
@@ -82,5 +100,11 @@ export function useTheme() {
     set({ ...current, colorblind: on });
   }, []);
 
-  return { theme, setTheme, toggleTheme, colorblind, setColorblind };
+  const setAmbiance = useCallback((a: Ambiance) => {
+    if (a === "condor") localStorage.removeItem(AMBIANCE_KEY);
+    else localStorage.setItem(AMBIANCE_KEY, a);
+    set({ ...current, ambiance: a });
+  }, []);
+
+  return { theme, setTheme, toggleTheme, colorblind, setColorblind, ambiance, setAmbiance };
 }
