@@ -10,8 +10,8 @@ import { AMBIANCE_KEY, COLORBLIND_KEY, THEME_KEY } from "@/lib/sessionState";
  *   green/red, blue instead of gold) applied *on top of* either theme. It is
  *   chosen in Settings → Appearance, not cycled through from the top bar,
  *   where it used to read as a third theme.
- * - `ambiance` — a mood (Techno, House…) that re-tints surfaces and swaps
- *   the accent, in either theme. Gains/losses keep their colours, and the
+ * - `ambiance` — a mood (Techno, House…) that swaps the accent colour, in
+ *   either theme; backgrounds stay the theme's own. Gains/losses keep their colours, and the
  *   colour-blind overlay still wins over it (index.css).
  *
  * On <html>: `data-theme="light|dark"`, when on `data-colorblind`, and
