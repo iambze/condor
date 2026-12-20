@@ -186,6 +186,220 @@
   color-scheme: light;
 }
 
+/* ── Ambiances (Settings → Appearance) ──
+   A second, independent choice on top of light/dark: `<html data-ambiance>`
+   (hooks/useTheme.ts) re-tints the surfaces and swaps the accent. Gains and
+   losses (--success / --error, --chart-up / --chart-down) are deliberately
+   left alone: on a trading screen green and red mean money, whatever the mood.
+   These sit *before* the colour-blind blocks, at the same specificity, so the
+   colour-blind overlay still wins where both are set. Generated from hex —
+   the hex in each comment is the source of truth. */
+
+[data-theme="dark"][data-ambiance="techno"] {
+  /* bg #0B0E13 · accent #00E5FF */
+  --background: 218 27% 6%;
+  --card: 220 30% 4%;
+  --popover: 220 30% 4%;
+  --muted: 216 25% 12%;
+  --muted-foreground: 214 15% 60%;
+  --border: 215 24% 15%;
+  --input: 215 24% 15%;
+  --primary: 186 100% 50%;
+  --primary-foreground: 196 73% 6%;
+  --ring: 186 100% 50%;
+  --color-primary-hover: #7CF3FF;
+  --chat-inset: #10151C;
+}
+
+[data-theme="dark"][data-ambiance="house"] {
+  /* bg #14111F · accent #A78BFA */
+  --background: 253 29% 9%;
+  --card: 251 31% 7%;
+  --popover: 251 31% 7%;
+  --muted: 254 28% 16%;
+  --muted-foreground: 257 17% 66%;
+  --border: 253 27% 20%;
+  --input: 253 27% 20%;
+  --primary: 255 92% 76%;
+  --primary-foreground: 254 41% 10%;
+  --ring: 255 92% 76%;
+  --color-primary-hover: #C4B5FD;
+  --chat-inset: #1A1628;
+}
+
+[data-theme="dark"][data-ambiance="disco"] {
+  /* bg #1A0E1C · accent #FF4FD8 */
+  --background: 291 33% 8%;
+  --card: 289 35% 6%;
+  --popover: 289 35% 6%;
+  --muted: 291 27% 14%;
+  --muted-foreground: 296 15% 66%;
+  --border: 290 26% 18%;
+  --input: 290 26% 18%;
+  --primary: 313 100% 65%;
+  --primary-foreground: 314 68% 7%;
+  --ring: 313 100% 65%;
+  --color-primary-hover: #FFD166;
+  --chat-inset: #211324;
+}
+
+[data-theme="dark"][data-ambiance="funk"] {
+  /* bg #1A120C · accent #FF8A1F */
+  --background: 26 37% 7%;
+  --card: 27 41% 5%;
+  --popover: 27 41% 5%;
+  --muted: 27 31% 13%;
+  --muted-foreground: 29 22% 63%;
+  --border: 28 32% 16%;
+  --input: 28 32% 16%;
+  --primary: 29 100% 56%;
+  --primary-foreground: 28 82% 7%;
+  --ring: 29 100% 56%;
+  --color-primary-hover: #FFB347;
+  --chat-inset: #21170F;
+}
+
+[data-theme="dark"][data-ambiance="rock"] {
+  /* bg #0A0A0A · accent #E5E7EB */
+  --background: 0 0% 4%;
+  --card: 0 0% 2%;
+  --popover: 0 0% 2%;
+  --muted: 0 0% 10%;
+  --muted-foreground: 0 0% 64%;
+  --border: 0 0% 15%;
+  --input: 0 0% 15%;
+  --primary: 220 13% 91%;
+  --primary-foreground: 0 0% 4%;
+  --ring: 220 13% 91%;
+  --color-primary-hover: #9CA3AF;
+  --chat-inset: #121212;
+}
+
+[data-theme="dark"][data-ambiance="reggae"] {
+  /* bg #0E140F · accent #FCD116 */
+  --background: 130 18% 7%;
+  --card: 132 22% 5%;
+  --popover: 132 22% 5%;
+  --muted: 126 16% 12%;
+  --muted-foreground: 127 9% 64%;
+  --border: 125 16% 16%;
+  --input: 125 16% 16%;
+  --primary: 49 97% 54%;
+  --primary-foreground: 46 74% 5%;
+  --ring: 49 97% 54%;
+  --color-primary-hover: #FFE15C;
+  --chat-inset: #131B14;
+}
+
+[data-theme="light"][data-ambiance="techno"] {
+  /* bg #F5F7FA · accent #00788C · fill #00C8E0 */
+  --background: 216 33% 97%;
+  --card: 0 0% 100%;
+  --popover: 0 0% 100%;
+  --muted: 213 29% 94%;
+  --muted-foreground: 212 12% 40%;
+  --border: 212 25% 88%;
+  --input: 212 25% 88%;
+  --primary: 189 100% 27%;
+  --primary-foreground: 196 73% 6%;
+  --ring: 189 100% 27%;
+  --color-primary-hover: #005E6E;
+  --color-primary-fill: #00C8E0;
+  --on-nav-active: #04141A;
+  --chat-inset: #EEF2F6;
+}
+
+[data-theme="light"][data-ambiance="house"] {
+  /* bg #F7F5FD · accent #6D4FD8 · fill #6D4FD8 */
+  --background: 255 67% 98%;
+  --card: 0 0% 100%;
+  --popover: 0 0% 100%;
+  --muted: 255 62% 95%;
+  --muted-foreground: 254 14% 41%;
+  --border: 254 50% 90%;
+  --input: 254 50% 90%;
+  --primary: 253 64% 58%;
+  --primary-foreground: 0 0% 100%;
+  --ring: 253 64% 58%;
+  --color-primary-hover: #5538B8;
+  --color-primary-fill: #6D4FD8;
+  --on-nav-active: #FFFFFF;
+  --chat-inset: #F0EDFA;
+}
+
+[data-theme="light"][data-ambiance="disco"] {
+  /* bg #FCF4F9 · accent #C2189B · fill #C2189B */
+  --background: 323 57% 97%;
+  --card: 0 0% 100%;
+  --popover: 0 0% 100%;
+  --muted: 322 53% 94%;
+  --muted-foreground: 321 14% 40%;
+  --border: 322 40% 88%;
+  --input: 322 40% 88%;
+  --primary: 314 78% 43%;
+  --primary-foreground: 0 0% 100%;
+  --ring: 314 78% 43%;
+  --color-primary-hover: #9C1179;
+  --color-primary-fill: #C2189B;
+  --on-nav-active: #FFFFFF;
+  --chat-inset: #F7EBF3;
+}
+
+[data-theme="light"][data-ambiance="funk"] {
+  /* bg #FBF3E6 · accent #B35600 · fill #FF8A1F */
+  --background: 37 72% 94%;
+  --card: 40 100% 98%;
+  --popover: 40 100% 98%;
+  --muted: 37 59% 89%;
+  --muted-foreground: 30 21% 36%;
+  --border: 37 46% 82%;
+  --input: 37 46% 82%;
+  --primary: 29 100% 35%;
+  --primary-foreground: 28 82% 7%;
+  --ring: 29 100% 35%;
+  --color-primary-hover: #8F4500;
+  --color-primary-fill: #FF8A1F;
+  --on-nav-active: #1F1003;
+  --chat-inset: #F5EADA;
+}
+
+[data-theme="light"][data-ambiance="rock"] {
+  /* bg #F7F7F6 · accent #1F2937 · fill #1F2937 */
+  --background: 60 6% 97%;
+  --card: 0 0% 100%;
+  --popover: 0 0% 100%;
+  --muted: 60 3% 93%;
+  --muted-foreground: 0 0% 36%;
+  --border: 60 3% 86%;
+  --input: 60 3% 86%;
+  --primary: 215 28% 17%;
+  --primary-foreground: 0 0% 100%;
+  --ring: 215 28% 17%;
+  --color-primary-hover: #000000;
+  --color-primary-fill: #1F2937;
+  --on-nav-active: #FFFFFF;
+  --chat-inset: #EFEFEE;
+}
+
+[data-theme="light"][data-ambiance="reggae"] {
+  /* bg #F8F5EA · accent #806200 · fill #FCD116 */
+  --background: 47 50% 95%;
+  --card: 45 100% 98%;
+  --popover: 45 100% 98%;
+  --muted: 46 40% 90%;
+  --muted-foreground: 67 10% 35%;
+  --border: 46 33% 82%;
+  --input: 46 33% 82%;
+  --primary: 46 100% 25%;
+  --primary-foreground: 46 74% 5%;
+  --ring: 46 100% 25%;
+  --color-primary-hover: #634C00;
+  --color-primary-fill: #FCD116;
+  --on-nav-active: #141003;
+  --chat-inset: #F1ECDD;
+}
+
+
 /* ── Colour-blind palette: Blue/Orange (deuteranopia/protanopia safe) ──
    Not a theme: an overlay toggled in Settings → Appearance that sits on top of
    light or dark (`<html data-theme="…" data-colorblind>`, hooks/useTheme.ts).
