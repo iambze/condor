@@ -274,11 +274,11 @@ describe("Portfolio period menu", () => {
   const options = () =>
     [...container.querySelectorAll('[role="option"]')].map((o) => o.textContent?.trim());
 
-  it("sits on the chart and offers 12h to 1Y", async () => {
+  it("sits on the chart and offers 12h to All", async () => {
     await render();
     expect(menu()?.textContent).toContain("7D");
     await click(menu()!);
-    expect(options()).toEqual(["12h", "24h", "7D", "30D", "6M", "1Y"]);
+    expect(options()).toEqual(["12h", "24h", "7D", "30D", "6M", "All"]);
   });
 
   it("drives the executor totals and the history from the picked window", async () => {
@@ -293,9 +293,9 @@ describe("Portfolio period menu", () => {
   });
 
   it("reads the window from the address, so a reload keeps it", async () => {
-    await render("/portfolio?period=1Y");
-    expect(calls.getExecutorsSummary).toHaveBeenCalledWith("s1", "1Y");
-    expect(tile("Executors")).toContain("3 in 1Y");
+    await render("/portfolio?period=ALL");
+    expect(calls.getExecutorsSummary).toHaveBeenCalledWith("s1", "ALL");
+    expect(tile("Executors")).toContain("3 in all time");
   });
 
   it("falls back to 7D on a window it no longer offers", async () => {
