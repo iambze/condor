@@ -19,3 +19,9 @@ export function closedTotals(trades: HyperliquidClosedTrade[]) {
   const wins = trades.filter((t) => t.net_pnl > 0).length;
   return { count: trades.length, net, fees, winRate: trades.length ? wins / trades.length : 0 };
 }
+
+/** "1D", "6H", "30D" — the chart range as the closed-trade header reads it. */
+export function rangeLabel(seconds: number): string {
+  if (seconds < 86400) return `${Math.max(1, Math.round(seconds / 3600))}H`;
+  return `${Math.round(seconds / 86400)}D`;
+}

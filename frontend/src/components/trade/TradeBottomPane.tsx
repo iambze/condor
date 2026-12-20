@@ -23,6 +23,7 @@ import { formatTimeLimit, readTripleBarrier } from "@/lib/tripleBarrier";
 import { executorsQuery } from "@/lib/queryClient";
 import { ConfirmDialog } from "@/components/agent/ConfirmDialog";
 import { ClosedTradesTab } from "./ClosedTradesTab";
+import { closedTradesQuery, rangeLabel } from "@/lib/closedTrades";
 import { TRADE_BOTTOM_PANE_KEY } from "@/lib/sessionState";
 
 interface TradeBottomPaneProps {
@@ -50,7 +51,23 @@ interface TradeBottomPaneProps {
    */
   elsewhereExecutors?: ExecutorInfo[];
   elsewherePositions?: ConsolidatedPosition[];
+  /**
+   * Open or folded, when the page owns it (the Trade page starts folded and
+   * gives the chart the room). Left out, the pane remembers it itself.
+   */
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
+  /**
+   * The chart's range, in seconds. The Closed trades tab and its count keep the
+   * trades closed within it, as the Portfolio does with its period.
+   */
+  rangeSeconds?: number;
 }
+
+/** How far back the closed-trade history is read: past the longest range picker. */
+const CLOSED_TRADES_MIN_DAYS = 90;
+const CLOSED_TRADES_REFETCH_MS = 60_000;
+
 
 /** Link to a market's own Trade page. */
 function marketHref(connector: string, pair: string): string {
@@ -272,16 +289,45 @@ export function TradeBottomPane({
   onExecutorSelect,
   elsewhereExecutors = [],
   elsewherePositions = [],
+  expanded: expandedProp,
+  onExpandedChange,
+  rangeSeconds,
 }: TradeBottomPaneProps) {
   const { server } = useServer();
   const queryClient = useQueryClient();
   const containerRef = useRef<HTMLDivElement>(null);
-  const [expanded, setExpanded] = useState(() => {
+  const controlled = expandedProp !== undefined;
+  const [expandedOwn, setExpandedOwn] = useState(() => {
     try { return localStorage.getItem(TRADE_BOTTOM_PANE_KEY) !== "0"; } catch { return true; }
   });
+  const expanded = controlled ? expandedProp : expandedOwn;
+  const toggleExpanded = () => {
+    if (controlled) onExpandedChange?.(!expandedProp);
+    else setExpandedOwn((p) => !p);
+  };
   const [tab, setTab] = useState<"executors" | "positions" | "orders" | "closed">("executors");
   // Hyperliquid's own closed-trade history, every pair on the wallet.
   const showClosed = connector.startsWith("hyperliquid");
+  // Read here too, not only when the tab opens, so its label carries a count.
+  // Same query as the tab's, so one fetch serves both.
+  const closedDays = Math.max(CLOSED_TRADES_MIN_DAYS, Math.ceil((rangeSeconds ?? 0) / 86400));
+  const { data: closedData } = useQuery({
+    ...closedTradesQuery(server ?? "", closedDays),
+    enabled: !!server && showClosed,
+    refetchInterval: CLOSED_TRADES_REFETCH_MS,
+  });
+  // One cut-off for the count and the tab's rows, re-stamped on each refetch so
+  // a trade that ages out of the range leaves both together.
+  const closedSinceMs = useMemo(
+    () => (rangeSeconds ? Date.now() - rangeSeconds * 1000 : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-stamped on each refetch
+    [rangeSeconds, closedData],
+  );
+  const closedInRange = useMemo(() => {
+    if (!closedData?.address) return null;
+    const trades = closedData.trades ?? [];
+    return closedSinceMs === undefined ? trades : trades.filter((t) => t.time >= closedSinceMs);
+  }, [closedData, closedSinceMs]);
 
   // Every order resting on the exchange, on every connector: an executor's limit
   // entry is invisible everywhere else until it fills, and the one live order is
@@ -305,8 +351,9 @@ export function TradeBottomPane({
   const [hoveredExecutor, setHoveredExecutor] = useState<{ executor: ExecutorInfo; rect: DOMRect } | null>(null);
 
   useEffect(() => {
-    try { localStorage.setItem(TRADE_BOTTOM_PANE_KEY, expanded ? "1" : "0"); } catch { /* ok */ }
-  }, [expanded]);
+    if (controlled) return;
+    try { localStorage.setItem(TRADE_BOTTOM_PANE_KEY, expandedOwn ? "1" : "0"); } catch { /* ok */ }
+  }, [controlled, expandedOwn]);
 
   // Extract base/quote tokens from pair (e.g. "BTC-USDT" -> ["BTC", "USDT"]),
   // unless the caller knows better — see baseSymbol/quoteSymbol.
@@ -427,14 +474,23 @@ export function TradeBottomPane({
   // take the same rate-aware path instead of a literal `$` (FU-12).
   const fmtAmt = (val: number) => formatValueDetailed(val, quoteCurrency);
 
-  // This pane is the live slice of one market: only executors still running are
-  // listed. A terminated one showed up as a "Position" row long after its trade
-  // had closed, which read as a position still open. Closed executors — with
-  // their PnL — live in Activity, linked beside the tabs.
+  // Only executors still running are listed. A terminated one showed up as a
+  // "Position" row long after its trade had closed, which read as a position
+  // still open. Closed executors — with their PnL — live in Activity, linked
+  // beside the tabs. The ones on other markets share the list, after this
+  // market's, so a trade an agent opened elsewhere is never invisible here.
   const activeExecutors = executors.filter((e) => isExecutorActive(e.status));
   const closedCount = executors.length - activeExecutors.length;
-  const totalPnl = activeExecutors.reduce((sum, e) => sum + (e.pnl || 0), 0);
-  const totalVolume = activeExecutors.reduce((sum, e) => sum + (e.volume || 0), 0);
+  const runningCount = activeExecutors.length + elsewhereExecutors.length;
+  const allPositions = useMemo(
+    () => [
+      ...positions.map((pos) => ({ pos, onScreen: true })),
+      ...elsewherePositions.map((pos) => ({ pos, onScreen: false })),
+    ],
+    [positions, elsewherePositions],
+  );
+  const totalPnl = [...activeExecutors, ...elsewhereExecutors].reduce((sum, e) => sum + (e.pnl || 0), 0);
+  const totalVolume = [...activeExecutors, ...elsewhereExecutors].reduce((sum, e) => sum + (e.volume || 0), 0);
 
   type SortCol = "status" | "pnl" | "pnl_pct" | "volume" | "age";
   const [sortCol, setSortCol] = useState<SortCol>("age");
@@ -449,9 +505,13 @@ export function TradeBottomPane({
   }, []);
 
   const sortedExecutors = useMemo(() => {
-    const arr = executors.filter((e) => isExecutorActive(e.status));
+    const here = new Set(activeExecutors.map((e) => e.id));
+    const arr = [...activeExecutors, ...elsewhereExecutors];
     const dir = sortAsc ? 1 : -1;
     arr.sort((a, b) => {
+      // This market's rows first, the sort applying within each group.
+      const group = Number(here.has(b.id)) - Number(here.has(a.id));
+      if (group !== 0) return group;
       switch (sortCol) {
         case "status": return (b.timestamp - a.timestamp) * dir;
         case "pnl": return (a.pnl - b.pnl) * dir;
@@ -461,23 +521,25 @@ export function TradeBottomPane({
         default: return (b.timestamp - a.timestamp) * dir;
       }
     });
-    return arr;
-  }, [executors, sortCol, sortAsc]);
+    return arr.map((ex) => ({ ex, onScreen: here.has(ex.id) }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- activeExecutors derives from executors
+  }, [executors, elsewhereExecutors, sortCol, sortAsc]);
 
   return (
     <div ref={containerRef} className="border-t border-[var(--color-border)] bg-[var(--color-surface)] h-full flex flex-col relative">
       {/* Toggle handle + balance bar */}
       <button
-        onClick={() => setExpanded((p) => !p)}
+        onClick={toggleExpanded}
+        data-testid="trade-pane-toggle"
         className="flex w-full items-center justify-between px-3 py-1.5 text-[10px] text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] transition-colors shrink-0"
       >
         <div className="flex items-center gap-3">
           <span>
-            {activeExecutors.length} running executor{activeExecutors.length !== 1 ? "s" : ""}
+            {runningCount} running executor{runningCount !== 1 ? "s" : ""}
             {" · "}
-            {positions.length} position{positions.length !== 1 ? "s" : ""}
+            {allPositions.length} position{allPositions.length !== 1 ? "s" : ""}
           </span>
-          {activeExecutors.length > 0 && (
+          {runningCount > 0 && (
             <>
               <span className="text-[var(--color-border)]">|</span>
               <span style={{ color: pnlColor(totalPnl) }} className="font-mono font-medium">
@@ -522,8 +584,7 @@ export function TradeBottomPane({
                   : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
               }`}
             >
-              Executors ({activeExecutors.length}
-              {elsewhereExecutors.length > 0 && ` + ${elsewhereExecutors.length}`})
+              Executors ({runningCount})
             </button>
             <button
               onClick={() => setTab("positions")}
@@ -533,8 +594,7 @@ export function TradeBottomPane({
                   : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
               }`}
             >
-              Positions ({positions.length}
-              {elsewherePositions.length > 0 && ` + ${elsewherePositions.length}`})
+              Positions ({allPositions.length})
               {isLoadingPositions && <Loader2 className="ml-1 inline h-3 w-3 animate-spin" />}
             </button>
             <button
@@ -557,7 +617,7 @@ export function TradeBottomPane({
                     : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
                 }`}
               >
-                Closed trades
+                Closed trades{closedInRange && ` (${closedInRange.length})`}
               </button>
             )}
             {/* This pane is the slice for one market or pool; Activity is where
@@ -580,6 +640,7 @@ export function TradeBottomPane({
                 <thead className="sticky top-0 bg-[var(--color-surface)] z-[1]">
                   <tr className="border-b border-[var(--color-border)] text-left text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
                     <th className="px-3 py-1.5 font-medium">Pair</th>
+                    <th className="px-3 py-1.5 font-medium">Market</th>
                     <th className="px-3 py-1.5 font-medium">Type</th>
                     <th className="px-3 py-1.5 font-medium">Side</th>
                     <SortTh col="status" current={sortCol} asc={sortAsc} onClick={handleSortClick}>Status</SortTh>
@@ -595,8 +656,8 @@ export function TradeBottomPane({
                 <tbody>
                   {sortedExecutors.length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="px-3 py-3 text-center text-[var(--color-text-muted)]">
-                        No running executors for this pair
+                      <td colSpan={12} className="px-3 py-3 text-center text-[var(--color-text-muted)]">
+                        No running executors
                         {closedCount > 0 && (
                           <span data-testid="closed-executors-note">
                             {" "}· {closedCount} closed — history in{" "}
@@ -608,7 +669,7 @@ export function TradeBottomPane({
                       </td>
                     </tr>
                   ) : (
-                    sortedExecutors.map((ex) => {
+                    sortedExecutors.map(({ ex, onScreen }) => {
                       const active = isExecutorActive(ex.status);
                       const stopping = stoppingIds.has(ex.id);
                       const side = ex.side?.toUpperCase();
@@ -627,20 +688,33 @@ export function TradeBottomPane({
                               : active
                                 ? "bg-[var(--color-green)]/5 hover:bg-[var(--color-green)]/10"
                                 : "hover:bg-[var(--color-surface-hover)]/50"
-                          } ${onExecutorSelect ? "cursor-pointer" : ""}`}
+                          } ${onExecutorSelect && onScreen ? "cursor-pointer" : ""}`}
                           style={{
                             borderLeft: isSelected
                               ? "3px solid var(--color-primary)"
                               : `3px solid ${borderColor}`,
                           }}
-                          onClick={() => handleRowClick(ex)}
+                          data-testid={onScreen ? "executor-row" : "executor-row-elsewhere"}
+                          // A row on another market has no chart here to draw on.
+                          onClick={() => onScreen && handleRowClick(ex)}
                           onMouseEnter={(e) => handleRowMouseEnter(ex, e)}
                           onMouseLeave={handleRowMouseLeave}
                         >
-                          {/* The pair, as the "other markets" rows show it; the id stays one hover away. */}
+                          {/* The pair — a link to its market when it is another one; the id stays one hover away. */}
                           <td className="px-3 py-1.5 text-[var(--color-text)]" title={ex.id} data-testid="executor-pair">
-                            {ex.trading_pair}
+                            {onScreen ? (
+                              ex.trading_pair
+                            ) : (
+                              <Link
+                                to={marketHref(ex.connector, ex.trading_pair)}
+                                onClick={(e) => e.stopPropagation()}
+                                className="text-[var(--color-primary)] hover:underline"
+                              >
+                                {ex.trading_pair}
+                              </Link>
+                            )}
                           </td>
+                          <td className="px-3 py-1.5 text-[var(--color-text-muted)]">{ex.connector}</td>
                           <td className="px-3 py-1.5">
                             <span className="rounded bg-[var(--color-bg)] px-1.5 py-0.5 text-[10px] font-medium border border-[var(--color-border)]/50">
                               {executorTypeLabel(ex)}
@@ -716,51 +790,16 @@ export function TradeBottomPane({
                 </tbody>
               </table>
             )}
-            {tab === "executors" && elsewhereExecutors.length > 0 && (
-              <div data-testid="executors-elsewhere">
-                <p className="border-y border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-1 text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
-                  Running on other markets
-                </p>
-                <table className="w-full text-[11px]">
-                  <tbody>
-                    {elsewhereExecutors.map((ex) => {
-                      const side = ex.side?.toUpperCase();
-                      const entry = getEntryPrice(ex);
-                      return (
-                        <tr key={ex.id} className="border-b border-[var(--color-border)]/30">
-                          <td className="px-3 py-1.5">
-                            <Link
-                              to={marketHref(ex.connector, ex.trading_pair)}
-                              className="text-[var(--color-primary)] hover:underline"
-                            >
-                              {ex.trading_pair}
-                            </Link>
-                          </td>
-                          <td className="px-3 py-1.5 text-[var(--color-text-muted)]">{ex.connector}</td>
-                          <td className="px-3 py-1.5">{executorTypeLabel(ex)}</td>
-                          <td
-                            className="px-3 py-1.5 text-[10px] font-semibold uppercase"
-                            style={{ color: side === "BUY" ? "var(--color-green)" : "var(--color-red)" }}
-                          >
-                            {side}
-                          </td>
-                          <td className="px-3 py-1.5 text-right font-mono tabular-nums text-[var(--color-text-muted)]">
-                            {entry > 0 ? formatPriceSig(entry) : "—"}
-                          </td>
-                          <td className="px-3 py-1.5 text-right font-mono tabular-nums" style={{ color: pnlColor(ex.pnl) }}>
-                            {fmtPnl(ex.pnl)}
-                          </td>
-                          <td className="px-3 py-1.5 text-right text-[var(--color-text-muted)]">{formatAge(ex.timestamp)}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
             {showClosed && tab === "closed" && server && (
-              <ClosedTradesTab server={server} pair={pair} connector={connector} active />
+              <ClosedTradesTab
+                server={server}
+                pair={pair}
+                connector={connector}
+                active
+                days={closedDays}
+                sinceMs={closedSinceMs}
+                windowLabel={rangeSeconds ? rangeLabel(rangeSeconds) : undefined}
+              />
             )}
 
             {tab === "orders" && (
@@ -822,12 +861,12 @@ export function TradeBottomPane({
 
             {tab === "positions" && (
               <div className="space-y-1 p-2">
-                {positions.length === 0 ? (
+                {allPositions.length === 0 ? (
                   <p className="py-3 text-center text-[var(--color-text-muted)]">
-                    No positions for this pair
+                    No open positions
                   </p>
                 ) : (
-                  positions.map((pos, i) => {
+                  allPositions.map(({ pos, onScreen }, i) => {
                     const side = pos.position_side?.toLowerCase();
                     const isBuy = side === "long" || side === "buy";
                     const isFlat = side === "flat";
@@ -835,7 +874,8 @@ export function TradeBottomPane({
                     const isClearing = clearingPositions.has(posKey);
                     return (
                       <div
-                        key={`${pos.connector_name}-${pos.trading_pair}-${pos.position_side}-${i}`}
+                        key={`${pos.source}-${pos.connector_name}-${pos.trading_pair}-${pos.position_side}-${pos.controller_id}-${i}`}
+                        data-testid={onScreen ? "position-row" : "position-row-elsewhere"}
                         className="rounded border border-[var(--color-border)]/50 bg-[var(--color-bg)] px-2.5 py-1.5"
                       >
                         <div className="flex items-center justify-between">
@@ -849,6 +889,17 @@ export function TradeBottomPane({
                             }`}>
                               {pos.position_side?.toUpperCase() ?? "—"}
                             </span>
+                            {onScreen ? (
+                              <span className="text-[11px] text-[var(--color-text)]">{pos.trading_pair}</span>
+                            ) : (
+                              <Link
+                                to={marketHref(pos.connector_name, pos.trading_pair)}
+                                className="text-[11px] text-[var(--color-primary)] hover:underline"
+                              >
+                                {pos.trading_pair}
+                              </Link>
+                            )}
+                            <span className="text-[10px] text-[var(--color-text-muted)]">{pos.connector_name}</span>
                             {pos.pool_scoped === false && (
                               <span
                                 className="rounded border border-[var(--color-border)] px-1 py-0.5 text-[9px] text-[var(--color-text-muted)]"
@@ -877,18 +928,20 @@ export function TradeBottomPane({
                             <span className={`font-mono font-medium ${pnlTextClass(pos.unrealized_pnl)}`}>
                               {fmtPnl(pos.unrealized_pnl)}
                             </span>
-                            <button
-                              onClick={() => handleClearPosition(pos)}
-                              disabled={isClearing}
-                              className="rounded p-0.5 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-red)]/20 hover:text-[var(--color-red)] disabled:opacity-50"
-                              title="Clear position"
-                            >
-                              {isClearing ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <Trash2 className="h-3 w-3" />
-                              )}
-                            </button>
+                            {onScreen && (
+                              <button
+                                onClick={() => handleClearPosition(pos)}
+                                disabled={isClearing}
+                                className="rounded p-0.5 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-red)]/20 hover:text-[var(--color-red)] disabled:opacity-50"
+                                title="Clear position"
+                              >
+                                {isClearing ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <Trash2 className="h-3 w-3" />
+                                )}
+                              </button>
+                            )}
                           </div>
                         </div>
                         <div className="mt-1 flex items-center gap-3 text-[10px] text-[var(--color-text-muted)]">
@@ -907,45 +960,6 @@ export function TradeBottomPane({
                       </div>
                     );
                   })
-                )}
-                {elsewherePositions.length > 0 && (
-                  <div data-testid="positions-elsewhere" className="space-y-1 pt-1">
-                    <p className="px-1 text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
-                      Open on other markets
-                    </p>
-                    {elsewherePositions.map((pos) => {
-                      const side = pos.position_side?.toLowerCase();
-                      const isBuy = side === "long" || side === "buy";
-                      return (
-                        <div
-                          key={`${pos.source}-${pos.connector_name}-${pos.trading_pair}-${pos.position_side}-${pos.controller_id}`}
-                          className="flex items-center justify-between gap-3 rounded border border-[var(--color-border)]/50 bg-[var(--color-bg)] px-2.5 py-1.5 text-[11px]"
-                        >
-                          <div className="flex items-center gap-2">
-                            <span
-                              className="text-[10px] font-bold uppercase"
-                              style={{ color: isBuy ? "var(--color-green)" : "var(--color-red)" }}
-                            >
-                              {pos.position_side}
-                            </span>
-                            <Link
-                              to={marketHref(pos.connector_name, pos.trading_pair)}
-                              className="text-[var(--color-primary)] hover:underline"
-                            >
-                              {pos.trading_pair}
-                            </Link>
-                            <span className="text-[var(--color-text-muted)]">{pos.connector_name}</span>
-                          </div>
-                          <div className="flex items-center gap-3 font-mono tabular-nums">
-                            <span className="text-[var(--color-text-muted)]">
-                              {Math.abs(pos.amount)} @ {formatPriceSig(pos.entry_price)}
-                            </span>
-                            <span style={{ color: pnlColor(pos.unrealized_pnl) }}>{fmtPnl(pos.unrealized_pnl)}</span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
                 )}
               </div>
             )}
