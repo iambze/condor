@@ -156,3 +156,11 @@ describe("TradeBottomPane names executors by pair", () => {
     expect(headers).not.toContain("ID");
   });
 });
+
+describe("TradeBottomPane on Hyperliquid", () => {
+  it("offers a Closed trades tab", async () => {
+    await mount([RUNNING]);
+    const labels = [...document.querySelectorAll("button")].map((b) => b.textContent?.trim());
+    expect(labels).toContain("Closed trades");
+  });
+});
