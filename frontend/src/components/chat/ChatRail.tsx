@@ -178,13 +178,17 @@ export const ChatRail = memo(function ChatRail({
   // nobody asked for.
   if (!expanded) {
     return (
-      <aside className="hidden w-10 shrink-0 flex-col items-center gap-3 border-r border-[var(--color-border)] bg-[var(--color-bg)] py-2 md:flex">
+      <aside className="hidden w-10 shrink-0 flex-col items-center gap-3 border-r border-[var(--color-border)] bg-[var(--color-bg)] pb-2 md:flex">
+        {/* A labelled band, the twin of the Trade page's "Execute" strip: a
+            bare icon at the top of a 40 px column was easy to miss. */}
         <button
+          data-testid="chat-rail-open"
           onClick={() => toggle(true)}
-          className="rounded p-1 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
+          className="flex w-full flex-col items-center gap-1.5 border-b border-[var(--color-border)] bg-[var(--color-surface)] py-3 text-[11px] font-medium text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
           title="Show agents and conversations"
         >
           <PanelLeftOpen className="h-4 w-4" />
+          <span className="[writing-mode:vertical-rl] rotate-180">Chats</span>
         </button>
         <button
           onClick={onNew}
@@ -232,14 +236,18 @@ export const ChatRail = memo(function ChatRail({
     >
       {/* What is looping right now, the way into it, and the way out of the
           column — the mirror of the dock's own collapse. */}
-      <div className={`${WORKSPACE_BAR} gap-1 pr-1`}>
+      <div className={`${WORKSPACE_BAR} gap-1`}>
         <LiveStrip agents={liveAgents} runningTasks={runningTasks} />
+        {/* A full-height cell with its own border, like the Trade page's
+            panel toggle, rather than a 14 px glyph lost at the bar's end. */}
         <button
+          data-testid="chat-rail-collapse"
           onClick={() => toggle(false)}
-          className="hidden rounded p-1 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] md:block"
+          className="hidden items-center gap-1.5 self-stretch border-l border-[var(--color-border)] px-2.5 text-[11px] font-medium text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] md:flex"
           title="Collapse"
         >
-          <PanelLeftClose className="h-3.5 w-3.5" />
+          <PanelLeftClose className="h-4 w-4" />
+          Hide
         </button>
       </div>
 
