@@ -190,6 +190,9 @@ export function CreateExecutor() {
     setPanelCollapsed(collapsed);
     try { localStorage.setItem(TRADE_RIGHT_PANEL_KEY, collapsed ? "1" : "0"); } catch { /* storage off */ }
   }, []);
+  // The bottom pane opens folded on every visit: the chart gets the room, and
+  // the handle still reads the running executors, positions and balance.
+  const [bottomPaneOpen, setBottomPaneOpen] = useState(false);
   // Cold start lands on the market list (FEAT-053): with no remembered market
   // there is nothing to come back to, and the alternative is a chart on a pair
   // the reset effect picked. A URL that names a pair *is* a choice, so it skips
@@ -869,18 +872,25 @@ export function CreateExecutor() {
               onExecutorDeselect={() => setSelectedExecutorId(null)}
             />
           </div>
-          {/* Horizontal resize handle */}
-          <div
-            className="group/hdrag relative hidden h-1.5 shrink-0 cursor-row-resize md:block border-y border-[var(--color-border)] bg-[var(--color-bg)] hover:bg-[var(--color-primary-fill)]/10 active:bg-[var(--color-primary-fill)]/20 transition-colors"
-            onMouseDown={startVDrag}
-          >
-            <div className="absolute inset-x-0 top-1/2 mx-auto h-px w-12 -translate-y-1/2 rounded bg-amber-400/60 group-hover/hdrag:bg-amber-400 transition-colors" />
-          </div>
+          {/* Horizontal resize handle — only while the pane is open */}
+          {bottomPaneOpen && (
+            <div
+              className="group/hdrag relative hidden h-1.5 shrink-0 cursor-row-resize md:block border-y border-[var(--color-border)] bg-[var(--color-bg)] hover:bg-[var(--color-primary-fill)]/10 active:bg-[var(--color-primary-fill)]/20 transition-colors"
+              onMouseDown={startVDrag}
+            >
+              <div className="absolute inset-x-0 top-1/2 mx-auto h-px w-12 -translate-y-1/2 rounded bg-amber-400/60 group-hover/hdrag:bg-amber-400 transition-colors" />
+            </div>
+          )}
           <div
             style={{ "--pane-h": `${bottomPaneHeight}px` } as React.CSSProperties}
-            className="order-3 h-[28rem] shrink-0 overflow-hidden md:order-none md:h-[var(--pane-h)]"
+            className={`order-3 shrink-0 overflow-hidden md:order-none ${
+              bottomPaneOpen ? "h-[28rem] md:h-[var(--pane-h)]" : "h-auto"
+            }`}
           >
             <TradeBottomPane
+              expanded={bottomPaneOpen}
+              onExpandedChange={setBottomPaneOpen}
+              rangeSeconds={gridState.lookbackSeconds}
               executors={mainExecutors}
               positions={mainPositions}
               isLoadingPositions={isLoadingPositions}
