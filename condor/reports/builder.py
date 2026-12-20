@@ -35,6 +35,20 @@ _INTERACTIVE_SECTION_TYPES = {
 }
 
 
+#: A KPI value longer than this is a sentence, not a figure.
+KPI_TEXT_CHARS = 24
+
+
+def kpi_bar_is_text(kpis: list[dict]) -> bool:
+    """Whether a run of KPI tiles carries text rather than figures.
+
+    Tiles are sized for a number; a line of prose at that size swamps the
+    report. One long value is enough to set the whole bar small, so its
+    tiles keep one size. Mirrored in RoutineResultView.tsx (KPI_TEXT_CHARS).
+    """
+    return any(len(str(k.get("value", ""))) > KPI_TEXT_CHARS for k in kpis)
+
+
 class ReportBuilder:
     """Compose a report section by section, then ``save()`` it.
 
@@ -570,7 +584,11 @@ class ReportBuilder:
                         f'<div class="value">{html.escape(str(kpi["value"]))}</div>'
                         f"{delta_html}</div>"
                     )
-                parts.append(f'<div class="kpi-bar">{"".join(cards)}</div>')
+                # A bar holding a sentence ("Best: AAVE-USD SHORT score -72 …")
+                # rather than a figure is set at the table's size, all of it,
+                # so its tiles still line up (kpi_bar_is_text).
+                bar_class = "kpi-bar text" if kpi_bar_is_text(kpis) else "kpi-bar"
+                parts.append(f'<div class="{bar_class}">{"".join(cards)}</div>')
             elif section["type"] == "markdown":
                 parts.append(
                     '<div class="section section-md">'

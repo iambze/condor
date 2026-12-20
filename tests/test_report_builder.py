@@ -482,3 +482,19 @@ def test_hydrate_is_a_no_op_for_a_pre_existing_inlined_report(reports_dir):
     """The 100 reports already on disk need no migration to keep working."""
     legacy = "<html><head><script>window.Plotly={};</script></head><body></body></html>"
     assert rendering.hydrate(legacy) == legacy
+
+
+def test_kpi_bar_with_prose_is_set_small():
+    from condor.reports.builder import kpi_bar_is_text
+
+    figures = [{"value": "$28.40"}, {"value": "40 / 150"}]
+    prose = figures + [{"value": "AAVE-USD SHORT score -72 entry 312.4"}]
+    assert not kpi_bar_is_text(figures)
+    assert kpi_bar_is_text(prose)
+
+    small = reports.ReportBuilder("t").kpi("Equity", "$28.40")
+    small.kpi("Best", "AAVE-USD SHORT score -72 entry 312.4")
+    assert '<div class="kpi-bar text">' in small._render_sections()
+    big = reports.ReportBuilder("t").kpi("Equity", "$28.40")
+    assert '<div class="kpi-bar">' in big._render_sections()
+    assert ".kpi-bar.text .kpi-card .value" in Path(rendering.__file__).read_text()
