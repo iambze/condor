@@ -117,10 +117,14 @@ const PERIOD_SECONDS: Record<string, number> = {
 /** The Trades tile reads a year of closed trades and keeps the period's. */
 const CLOSED_TRADES_DAYS = 365;
 
-/** Closed trades whose close falls inside the last `period`. */
-function tradesInPeriod(trades: HyperliquidClosedTrade[], period: string, nowMs = Date.now()) {
-  const since = nowMs - (PERIOD_SECONDS[period] ?? 604800) * 1000;
-  return trades.filter((t) => t.time >= since);
+/** Start (ms) of the last `period`. */
+function periodStartMs(period: string, nowMs = Date.now()) {
+  return nowMs - (PERIOD_SECONDS[period] ?? 604800) * 1000;
+}
+
+/** Closed trades whose close falls on or after `sinceMs`. */
+function tradesSince(trades: HyperliquidClosedTrade[], sinceMs: number) {
+  return trades.filter((t) => t.time >= sinceMs);
 }
 
 /** Warmed on page load; the others are fetched when picked. */
@@ -1199,9 +1203,12 @@ export function Portfolio() {
     refetchInterval: 60_000,
   });
   const closedTradesAll = closedTradesQ.data?.trades;
+  // One cut-off for the tile, the tab's count and the tab's rows, so all three agree.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- re-stamped on each refetch
+  const closedSinceMs = useMemo(() => periodStartMs(period), [period, closedTradesAll]);
   const closedInPeriod = useMemo(
-    () => tradesInPeriod(closedTradesAll ?? [], period),
-    [closedTradesAll, period],
+    () => tradesSince(closedTradesAll ?? [], closedSinceMs),
+    [closedTradesAll, closedSinceMs],
   );
 
   const { data: periodHistory } = useQuery({
@@ -1435,7 +1442,7 @@ export function Portfolio() {
             key: "closed" as const,
             label: "Closed trades",
             icon: History,
-            count: closedTradesQ.data?.address ? closedTradesQ.data.trades.length : null,
+            count: closedTradesQ.data?.address ? closedInPeriod.length : null,
           },
         ]).map(({ key, label, icon: Icon, count }) => (
           <button
@@ -1509,11 +1516,14 @@ export function Portfolio() {
       <div style={{ display: tab === "closed" ? undefined : "none" }}>
         <div className="overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]">
           <ClosedTradesTab
+            key={period}
             server={server!}
             pair=""
             connector=""
             active={tab === "closed"}
             days={CLOSED_TRADES_DAYS}
+            sinceMs={closedSinceMs}
+            windowLabel={periodPhrase(period)}
           />
         </div>
       </div>
