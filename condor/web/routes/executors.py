@@ -46,6 +46,7 @@ _PERIOD_SECONDS: dict[str, int] = {
     "1W": 7 * 86400,
     "1M": 30 * 86400,
     "3M": 90 * 86400,
+    "6M": 180 * 86400,
     "1Y": 365 * 86400,
 }
 _PERIOD_TTLS: dict[str, int] = {
@@ -55,6 +56,7 @@ _PERIOD_TTLS: dict[str, int] = {
     "1W": 300,
     "1M": 900,
     "3M": 1800,
+    "6M": 3600,
     "1Y": 3600,
 }
 
@@ -314,7 +316,7 @@ async def _walk_and_summarize(server: str, client) -> dict[str, ExecutorPeriodSu
 @router.get("/servers/{name}/executors/summary", response_model=ExecutorPeriodSummary)
 async def executors_summary(
     name: str,
-    period: str = Query(default="1D", description="Window: 6H, 12H, 1D, 1W, 1M, 3M or 1Y"),
+    period: str = Query(default="1D", description="Window: 6H, 12H, 1D, 1W, 1M, 3M, 6M or 1Y"),
     user: WebUser = Depends(require_server_access),
 ):
     """PnL, volume and executor count over a period, across the whole history.

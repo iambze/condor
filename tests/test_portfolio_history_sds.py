@@ -224,6 +224,7 @@ def test_per_range_ttls_survived_the_move():
         "1W": 600,
         "1M": 3600,
         "3M": 7200,
+        "6M": 14400,
         "1Y": 14400,
     }
 
