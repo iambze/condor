@@ -29,6 +29,7 @@ const calls = vi.hoisted(() => ({
   getConsolidatedPositions: vi.fn(),
   getAgents: vi.fn(),
   getActiveOrders: vi.fn(),
+  getHyperliquidClosedTrades: vi.fn(),
 }));
 
 vi.mock("@/lib/api", () => ({ api: calls }));
@@ -99,6 +100,7 @@ beforeEach(() => {
   calls.getConsolidatedPositions.mockResolvedValue({ executor_positions: [], bot_positions: [] });
   calls.getAgents.mockResolvedValue([]);
   calls.getActiveOrders.mockResolvedValue({ orders: [] });
+  calls.getHyperliquidClosedTrades.mockResolvedValue({ address: "", trades: [] });
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -116,7 +118,7 @@ describe("Portfolio strip, when a tile's request fails", () => {
     expect(tile("Bots")).toContain("1");
     expect(tile("Bots")).toContain("0 controllers");
     expect(tile("Executors")).toContain("0 active");
-    expect(tile("Executors")).toContain("3 in 1W");
+    expect(tile("Executors")).toContain("3 in 7D");
     expect(tile("Agents")).toContain("0 total");
   });
 
@@ -152,7 +154,7 @@ describe("Portfolio strip, when a tile's request fails", () => {
     calls.getExecutorsSummary.mockRejectedValue(new Error("down"));
     await render();
 
-    expect(tile("Executors")).toContain("Could not load 1W");
+    expect(tile("Executors")).toContain("Could not load 7D");
     expect(tile("Executors")).not.toContain("Loading");
   });
 
@@ -233,7 +235,7 @@ describe("Portfolio period change", () => {
 
     expect(tile("Portfolio")).toContain("+$10.00");
     expect(tile("Portfolio")).not.toContain("+$20.00");
-    expect(container.querySelector('[title^="Change in portfolio value over 1W"]')).not.toBeNull();
+    expect(container.querySelector('[title^="Change in portfolio value over 7D"]')).not.toBeNull();
   });
 
   it("shows no false loss when history double-counts what the live total dedupes", async () => {
@@ -267,21 +269,27 @@ async function click(el: HTMLElement | undefined) {
   }
 }
 
-describe("Portfolio period selector", () => {
-  it("offers 6H to 1Y, with the day labelled 24H", async () => {
+describe("Portfolio period menu", () => {
+  const menu = () => container.querySelector<HTMLButtonElement>('button[aria-label="Chart period"]');
+  const options = () =>
+    [...container.querySelectorAll('[role="option"]')].map((o) => o.textContent?.trim());
+
+  it("sits on the chart and offers 12h to 1Y", async () => {
     await render();
-    const labels = [...container.querySelectorAll("button")].map((b) => b.textContent?.trim());
-    for (const p of ["6H", "12H", "24H", "1W", "1M", "3M", "1Y"]) expect(labels).toContain(p);
-    expect(labels).not.toContain("1H");
+    expect(menu()?.textContent).toContain("7D");
+    await click(menu()!);
+    expect(options()).toEqual(["12h", "24h", "7D", "30D", "6M", "1Y"]);
   });
 
   it("drives the executor totals and the history from the picked window", async () => {
     await render();
-    await click(button("6H"));
+    await click(menu()!);
+    await click([...container.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((o) => o.textContent === "6M"));
 
-    expect(calls.getExecutorsSummary).toHaveBeenCalledWith("s1", "6H");
-    expect(calls.getPortfolioHistory.mock.calls.some((c) => c[0] === "s1" && c[1] === "6H")).toBe(true);
-    expect(tile("Executors")).toContain("3 in 6H");
+    expect(calls.getExecutorsSummary).toHaveBeenCalledWith("s1", "6M");
+    expect(calls.getPortfolioHistory.mock.calls.some((c) => c[0] === "s1" && c[1] === "6M")).toBe(true);
+    expect(tile("Executors")).toContain("3 in 6M");
+    expect(options()).toEqual([]);
   });
 
   it("reads the window from the address, so a reload keeps it", async () => {
@@ -290,9 +298,133 @@ describe("Portfolio period selector", () => {
     expect(tile("Executors")).toContain("3 in 1Y");
   });
 
-  it("falls back to 1W on an unknown window", async () => {
-    await render("/portfolio?period=1H");
-    expect(tile("Executors")).toContain("3 in 1W");
+  it("falls back to 7D on a window it no longer offers", async () => {
+    await render("/portfolio?period=3M");
+    expect(tile("Executors")).toContain("3 in 7D");
+  });
+
+  it("always shows the window ending now: no scrolling back, no Live button", async () => {
+    await render("/portfolio?period=12H");
+    expect(container.querySelector('button[aria-label="Scroll back in time"]')).toBeNull();
+    expect(button("Live")).toBeUndefined();
+    expect(calls.getPortfolioHistory.mock.calls.every((c) => c[3] == null)).toBe(true);
+  });
+});
+
+describe("Portfolio Trades tile", () => {
+  const now = Date.now();
+  const trade = (hoursAgo: number, net: number) => ({
+    coin: "ETH",
+    trading_pair: "ETH-USD",
+    side: "LONG",
+    time: now - hoursAgo * 3600_000,
+    size: 1,
+    entry_price: 1,
+    exit_price: 1,
+    closed_pnl: net + 0.1,
+    fee: 0.1,
+    net_pnl: net,
+    liquidation: false,
+    oid: hoursAgo,
+  });
+
+  it("counts the trades closed over the period, with win rate and net PnL", async () => {
+    calls.getHyperliquidClosedTrades.mockResolvedValue({
+      address: "0x" + "a".repeat(40),
+      // Two inside 7D (one win), one a month old.
+      trades: [trade(2, 1.5), trade(30, -0.5), trade(24 * 40, 9)],
+    });
+    await render();
+
+    expect(calls.getHyperliquidClosedTrades).toHaveBeenCalledWith("s1", 365);
+    expect(tile("Trades")).toContain("2");
+    expect(tile("Trades")).toContain("50% win");
+    expect(tile("Trades")).toContain("7D");
+    expect(container.querySelector('[title^="Net realized PnL of the trades closed over 7D"]')?.textContent).toContain("1.00");
+  });
+
+  it("says where to set the wallet when none is set", async () => {
+    await render();
+    expect(tile("Trades")).toContain("Set the wallet in Closed trades");
+  });
+
+  it("does not read as zero trades when Hyperliquid could not be read", async () => {
+    calls.getHyperliquidClosedTrades.mockRejectedValue(new Error("down"));
+    await render();
+    expect(tile("Trades")).toContain("Could not load trades");
+  });
+});
+
+describe("Portfolio Closed trades tab", () => {
+  it("lists the year's closed trades from the address", async () => {
+    calls.getHyperliquidClosedTrades.mockResolvedValue({
+      address: "0x" + "a".repeat(40),
+      trades: [
+        {
+          coin: "UNI",
+          trading_pair: "UNI-USD",
+          side: "SHORT",
+          time: Date.now() - 3600_000,
+          size: 10,
+          entry_price: 4.2,
+          exit_price: 4.0,
+          closed_pnl: 2,
+          fee: 0.1,
+          net_pnl: 1.9,
+          liquidation: false,
+          oid: 1,
+        },
+      ],
+    });
+    await render("/portfolio?tab=closed");
+
+    expect(button("Closed trades")?.textContent).toContain("(1)");
+    expect(container.querySelectorAll('[data-testid="closed-trade-row"]').length).toBe(1);
+    expect(container.textContent).toContain("1 trades · 365 days");
+  });
+});
+
+describe("Portfolio token table", () => {
+  const rowTokens = () =>
+    [...container.querySelectorAll("tbody tr td:first-child")].map((td) => td.textContent?.trim());
+
+  beforeEach(() => {
+    calls.getPortfolio.mockResolvedValue({
+      total_usd: 120,
+      connectors: [
+        {
+          connector: "small",
+          total_usd: 20,
+          balances: [{ token: "AAA", total: 20, usd_value: 20 }],
+        },
+        {
+          connector: "big",
+          total_usd: 100,
+          balances: [
+            { token: "LOW", total: 1000, usd_value: 10 },
+            { token: "HIGH", total: 1, usd_value: 90 },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("opens on the biggest connector and the biggest holding first", async () => {
+    await render();
+    expect(rowTokens()).toEqual(["big2 tokens", "HIGH", "LOW", "small1 token", "AAA"]);
+  });
+
+  it("sorts by a column, and a second click flips it", async () => {
+    await render();
+    const header = (k: string) => container.querySelector<HTMLButtonElement>(`button[data-sort="${k}"]`)!;
+
+    await click(header("amount"));
+    expect(rowTokens()).toEqual(["big2 tokens", "LOW", "HIGH", "small1 token", "AAA"]);
+
+    await click(header("token"));
+    expect(rowTokens()).toEqual(["big2 tokens", "HIGH", "LOW", "small1 token", "AAA"]);
+    await click(header("token"));
+    expect(rowTokens()).toEqual(["small1 token", "AAA", "big2 tokens", "LOW", "HIGH"]);
   });
 });
 
@@ -327,56 +459,5 @@ describe("Portfolio Orders tab", () => {
   it("says when there are none", async () => {
     await render("/portfolio?tab=orders");
     expect(container.textContent).toContain("No open orders");
-  });
-});
-
-describe("Portfolio history scrolling", () => {
-  const ariaButton = (label: string) => {
-    const el = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
-    if (!el) throw new Error(`no ${label} button`);
-    return el;
-  };
-  const windowLabel = () => container.querySelector("[data-history-window]")?.textContent ?? null;
-
-  it("starts on the live window, which cannot go forward", async () => {
-    await render("/portfolio?period=6H");
-    expect(ariaButton("Scroll forward in time").disabled).toBe(true);
-    expect(button("Live")?.disabled).toBe(true);
-    expect(windowLabel()).toBeNull();
-    // Live sits between the two arrows.
-    const order = [...container.querySelectorAll("[data-history-scroll] button")].map(
-      (b) => b.getAttribute("aria-label") ?? b.textContent,
-    );
-    expect(order).toEqual(["Scroll back in time", "Live", "Scroll forward in time"]);
-  });
-
-  it("goes back half a window, says which window it shows, and Live returns to now", async () => {
-    await render("/portfolio?period=12H");
-    const before = Date.now() / 1000;
-    await click(ariaButton("Scroll back in time"));
-
-    const scrolled = calls.getPortfolioHistory.mock.calls.find((c) => c[1] === "12H" && c[3] != null);
-    expect(scrolled).toBeDefined();
-    const end = scrolled![3] as number;
-    expect(Math.abs(end - (before - 21600))).toBeLessThanOrEqual(300);
-    expect(windowLabel()).toContain("→");
-    expect(ariaButton("Scroll forward in time").disabled).toBe(false);
-
-    await click(button("Live"));
-    expect(windowLabel()).toBeNull();
-  });
-
-  it("cannot go back past the start of the history", async () => {
-    const now = Math.floor(Date.now() / 1000);
-    // The only snapshots are from the last hour of a 1D window.
-    calls.getPortfolioHistory.mockResolvedValue({
-      points: [
-        { timestamp: now - 3600, total_usd: 100 },
-        { timestamp: now - 60, total_usd: 101 },
-      ],
-      top_tokens: [],
-    });
-    await render("/portfolio?period=1D");
-    expect(ariaButton("Scroll back in time").disabled).toBe(true);
   });
 });
