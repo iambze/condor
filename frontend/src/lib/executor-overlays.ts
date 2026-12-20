@@ -250,8 +250,9 @@ function computePositionOverlay(executor: ExecutorInfo): ExecutorOverlay {
     });
   }
 
-  // Close price line
-  if (closePrice > 0 && closePrice !== entry) {
+  // Close price line — on a closed executor only. On a running one the price
+  // is the executor's last seen mark, a lagging copy of the live price line.
+  if (closePrice > 0 && closePrice !== entry && !isActiveStatus(executor.status)) {
     const pnlPositive = side === "buy" ? closePrice > entry : closePrice < entry;
     lines.push({
       price: closePrice,
@@ -532,7 +533,7 @@ function computeGenericOverlay(executor: ExecutorInfo): ExecutorOverlay {
   if (entryPrice > 0) {
     lines.push({ price: entryPrice, label: "Entry", color: "#ffffff", style: "solid", lineWidth: 2 });
   }
-  if (closePrice > 0 && closePrice !== entryPrice) {
+  if (closePrice > 0 && closePrice !== entryPrice && !isActiveStatus(executor.status)) {
     const pnlPositive = side === "buy" ? closePrice > entryPrice : closePrice < entryPrice;
     lines.push({ price: closePrice, label: "Close", color: pnlHexColor(pnlPositive ? 1 : -1), style: "dashed" });
   }
