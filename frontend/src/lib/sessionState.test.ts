@@ -35,6 +35,7 @@ import {
   SHEET_ZEN_KEY,
   THEME_KEY,
   TRADE_BOTTOM_PANE_KEY,
+  TRADE_RIGHT_PANEL_KEY,
 } from "@/lib/sessionState";
 
 /** Everything the outgoing user typed or picked. */
@@ -65,6 +66,7 @@ const DEVICE = [
   BUBBLE_OPEN_KEY,
   SHEET_ZEN_KEY,
   TRADE_BOTTOM_PANE_KEY,
+  TRADE_RIGHT_PANEL_KEY,
   DEX_NETWORK_KEY,
   DEX_DEPTH_COLLAPSED_KEY,
   BROWSE_HINT_KEY,
