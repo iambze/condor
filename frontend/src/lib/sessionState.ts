@@ -254,6 +254,14 @@ export const BUBBLE_OPEN_KEY = "condor_bubble_open";
 export const TRADE_BOTTOM_PANE_KEY = "condor_trade_bottom_pane";
 
 /**
+ * Whether `/trade`'s right column (order form + depth) is folded away
+ * (pages/CreateExecutor).
+ *
+ * KEPT: a layout choice of this device; it names nothing about the user.
+ */
+export const TRADE_RIGHT_PANEL_KEY = "condor_trade_right_panel";
+
+/**
  * The chain last browsed on `/dex` (pages/Dex).
  *
  * KEPT: it saves re-picking a chain on every visit and names a public network,
