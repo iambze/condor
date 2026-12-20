@@ -14,24 +14,25 @@ const AMBIANCE_LABEL: Record<Ambiance, string> = {
 };
 
 const AMBIANCE_HINT: Record<Ambiance, string> = {
-  condor: "The default: neutral ink and Condor gold",
-  techno: "Cold club black, electric cyan",
-  house: "Late-night indigo, warm violet",
-  disco: "Aubergine and hot pink, a touch of mirror-ball gold",
-  funk: "Seventies chocolate and brass orange",
-  rock: "Stage black and chrome",
-  reggae: "Deep green earth and sun yellow",
+  condor: "The default: Condor gold",
+  techno: "Electric cyan",
+  house: "Warm violet",
+  disco: "Hot pink, mirror-ball gold on hover",
+  funk: "Brass orange",
+  rock: "Chrome",
+  reggae: "Lime green",
 };
 
-/** [ground, accent] per theme — the same hex index.css is generated from. */
+/** [ground, accent] per theme. The ground is the theme's own (ambiances do
+ *  not tint it); the accent is the hex index.css is generated from. */
 const SWATCH: Record<Ambiance, Record<Theme, [string, string]>> = {
   condor: { dark: ["#121212", "#FCC603"], light: ["#FAFAFA", "#FCC603"] },
-  techno: { dark: ["#0B0E13", "#00E5FF"], light: ["#F5F7FA", "#00C8E0"] },
-  house: { dark: ["#14111F", "#A78BFA"], light: ["#F7F5FD", "#6D4FD8"] },
-  disco: { dark: ["#1A0E1C", "#FF4FD8"], light: ["#FCF4F9", "#C2189B"] },
-  funk: { dark: ["#1A120C", "#FF8A1F"], light: ["#FBF3E6", "#FF8A1F"] },
-  rock: { dark: ["#0A0A0A", "#E5E7EB"], light: ["#F7F7F6", "#1F2937"] },
-  reggae: { dark: ["#0E140F", "#FCD116"], light: ["#F8F5EA", "#FCD116"] },
+  techno: { dark: ["#121212", "#00E5FF"], light: ["#FAFAFA", "#00C8E0"] },
+  house: { dark: ["#121212", "#A78BFA"], light: ["#FAFAFA", "#6D4FD8"] },
+  disco: { dark: ["#121212", "#FF4FD8"], light: ["#FAFAFA", "#C2189B"] },
+  funk: { dark: ["#121212", "#FF8A1F"], light: ["#FAFAFA", "#FF8A1F"] },
+  rock: { dark: ["#121212", "#E5E7EB"], light: ["#FAFAFA", "#1F2937"] },
+  reggae: { dark: ["#121212", "#B5E61D"], light: ["#FAFAFA", "#A3E635"] },
 };
 
 /**
@@ -69,7 +70,7 @@ export function AppearanceSettings() {
           Ambiance
         </h3>
         <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--color-text-muted)]">
-          Tints the background and changes the accent colour, in light and dark. Gains stay green and losses stay red.
+          Changes the accent colour — buttons, highlighted text, your chat bubbles — in light and dark. Backgrounds stay as they are; gains stay green and losses stay red.
         </p>
         <div role="radiogroup" aria-label="Ambiance" className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {AMBIANCES.map((a) => {
