@@ -27,7 +27,7 @@ from dataclasses import asdict
 from dataclasses import fields as dataclass_fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import (
     APIRouter,
@@ -1213,6 +1213,11 @@ class NotifyRequest(BaseModel):
     # Canonical key of the session announcing something (posted by the condor
     # MCP server from CONDOR_SESSION_KEY). Resolved to a conversation id below.
     session_key: str = ""
+    # Who is announcing (posted by the condor MCP server): the agent, and the
+    # loop instance when a tick sends it. Only used to build the bell entry's
+    # link and title -- a navigation hint, never an authority.
+    agent_slug: str = ""
+    caller_id: str = ""
 
 
 # ── Stores / lookups ──
@@ -3600,6 +3605,33 @@ async def delegate_agent(
     return {"task_id": dt.task_id, "status": dt.status}
 
 
+def _notify_target(
+    req: NotifyRequest, conversation_id: str
+) -> tuple[str | None, str | None]:
+    """Title and link for an agent's bell entry: where a click should land.
+
+    A loop tick links to its own run (``?strategy=&run=s:N``); a chat seat to
+    the conversation that announced it; any other agent seat (a delegation
+    worker, an ask) to the agent's page. The Condor chat itself is not a
+    specialist page anyone wants to land on, so it only ever links to its
+    conversation.
+    """
+    from condor.notifications import AGENT_RUN_RE, agent_link
+
+    slug = (req.agent_slug or "").strip()
+    caller = (req.caller_id or "").strip()
+    m = AGENT_RUN_RE.match(caller)
+    if m:
+        kind = "experiment" if m.group("exp") else "session"
+        title = f"{m.group('slug')} · {m.group('loop')} ({kind} {m.group('num')})"
+        return title, agent_link(slug, caller)
+    if conversation_id:
+        return (slug or None), f"/?{urlencode({'conversation': conversation_id})}"
+    if slug and slug != "condor":
+        return slug, agent_link(slug)
+    return None, None
+
+
 @router.post("/notify")
 async def notify_user(req: NotifyRequest, user: WebUser = Depends(get_current_user)):
     """Announce something to the user, in the conversation *and* on Telegram.
@@ -3653,8 +3685,15 @@ async def notify_user(req: NotifyRequest, user: WebUser = Depends(get_current_us
     try:
         from condor.notifications import announce
 
+        title, link = _notify_target(req, conversation_id)
         delivery = await announce(
-            user.id, req.chat_id, req.text, kind="agent", parse_mode=req.parse_mode
+            user.id,
+            req.chat_id,
+            req.text,
+            kind="agent",
+            parse_mode=req.parse_mode,
+            title=title,
+            link=link,
         )
         sent = delivery.sent
         recorded = recorded or delivery.recorded

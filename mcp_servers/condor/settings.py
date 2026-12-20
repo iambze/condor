@@ -65,6 +65,9 @@ class Settings:
     # Empty for every seat the spawner does not restrict — which is every live
     # one — so their argv is unchanged.
     execution_mode: str = ""
+    # The loop instance id this seat ticks for (``--caller-id``), e.g.
+    # ``hyperliquid_scanner.scan_and_trade_22``. Empty outside a loop tick.
+    caller_id: str = ""
 
     @property
     def specialist_slug(self) -> str:
@@ -130,6 +133,7 @@ def _parse_settings() -> Settings:
     parser.add_argument("--agent-slug", default=None)
     parser.add_argument("--server-name", default=None)
     parser.add_argument("--session-key", default=None)
+    parser.add_argument("--caller-id", default=None)
     parser.add_argument("--delegate-worker", action="store_true", default=False)
     parser.add_argument("--ask-target", action="store_true", default=False)
     args, _ = parser.parse_known_args()
@@ -163,6 +167,7 @@ def _parse_settings() -> Settings:
         tool_profile=tool_profile,
         muted_tools=muted_tools,
         execution_mode=execution_mode,
+        caller_id=args.caller_id or "",
     )
 
 

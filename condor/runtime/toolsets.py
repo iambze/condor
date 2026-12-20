@@ -262,6 +262,7 @@ def _condor_mcp_args(
     session_key: str = "",
     muted_tools: Sequence[str] = (),
     execution_mode: str = "",
+    caller_id: str = "",
 ) -> list[str]:
     """Build CLI args for the condor MCP subprocess.
 
@@ -307,6 +308,10 @@ def _condor_mcp_args(
         args.append("--ask-target")
     if session_key:
         args.extend(["--session-key", str(session_key)])
+    # The loop instance this seat ticks for, so what it announces can link to
+    # that run (``send_notification``). A label, like on the hummingbot seat.
+    if caller_id:
+        args.extend(["--caller-id", str(caller_id)])
     args.extend(["--profile", profile])
     args.extend(_muted_tool_args(muted_tools))
     args.extend(_execution_mode_args(execution_mode))
@@ -504,6 +509,7 @@ def build_mcp_servers_for_session(
             session_key=session_key,
             muted_tools=muted_tools,
             execution_mode=execution_mode,
+            caller_id=caller_id,
         ),
         # Both agent roots travel *resolved* rather than as whatever the parent
         # happened to have in its environment. A stdio MCP child gets the ``env``

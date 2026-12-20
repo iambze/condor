@@ -29,10 +29,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 import uuid
 from dataclasses import asdict, dataclass
 from typing import Any, Awaitable, Callable, NamedTuple
+from urllib.parse import quote, urlencode
 
 from condor import paths
 from condor.asyncutil import TaskSet
@@ -69,6 +71,76 @@ class Notification:
 
     def to_wire(self) -> dict[str, Any]:
         return asdict(self)
+
+
+# ── Deep links ──
+#
+# A bell entry with no link is inert, and one that links to a list makes the
+# reader hunt for the thing it was about. These build the most specific route
+# the SPA resolves for each producer, so a click lands on the run, the report or
+# the delegation itself.
+
+AGENT_RUN_RE = re.compile(
+    r"^(?P<slug>[^.\s/]+)\.(?P<loop>[^\s/]+?)_(?P<exp>e?)(?P<num>\d+)$"
+)
+
+
+def agent_link(agent_slug: str | None, agent_id: str | None = None) -> str | None:
+    """The agent run screen for ``agent_id``, else the agent's own page.
+
+    ``agent_id`` is a loop instance id as the engine mints it,
+    ``{agent}.{loop}_{n}`` for a session or ``{agent}.{loop}_e{n}`` for an
+    experiment, and maps onto ``/agents/{agent}?strategy={loop}&run=s:{n}``
+    (``e:{n}``) — the address the workspace itself writes. Anything that does
+    not parse falls back to the bare agent page rather than a run that
+    does not exist.
+    """
+    m = AGENT_RUN_RE.match(agent_id or "")
+    if m:
+        kind = "e" if m.group("exp") else "s"
+        query = urlencode(
+            {"strategy": m.group("loop"), "run": f"{kind}:{m.group('num')}"}
+        )
+        return f"/agents/{quote(m.group('slug'), safe='')}?{query}"
+    if agent_slug:
+        return f"/agents/{quote(agent_slug, safe='')}"
+    return None
+
+
+def delegation_link(agent_slug: str, task_id: str | None = None) -> str:
+    """The delegation's own run on its agent's screen (``?run=d:{task_id}``)."""
+    base = f"/agents/{quote(agent_slug, safe='')}"
+    if not task_id:
+        return base
+    return f"{base}?{urlencode({'run': f'd:{task_id}'})}"
+
+
+def routine_link(
+    routine_name: str | None,
+    *,
+    instance_id: str | None = None,
+    report_id: str | None = None,
+) -> str:
+    """``/routines`` opened on this routine's run and report.
+
+    ``routine_name`` is the store's name, ``{agent}/{routine}`` for an
+    agent-local routine: the reports are filed under the bare routine name with
+    the agent as their scope, which is what the page's ``?agent=&routine=``
+    filter reads — the same query the chat pane's maximize button writes.
+    """
+    name = (routine_name or "").strip()
+    if not name:
+        return "/routines?tab=reports"
+    agent, _, bare = name.rpartition("/")
+    params: dict[str, str] = {}
+    if agent:
+        params["agent"] = agent
+    params["routine"] = bare
+    if report_id:
+        params["report"] = str(report_id)
+    if instance_id:
+        params["run"] = str(instance_id)
+    return f"/routines?{urlencode(params)}"
 
 
 # ── The push bus ──
