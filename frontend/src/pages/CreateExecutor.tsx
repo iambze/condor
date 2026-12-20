@@ -15,6 +15,8 @@ import {
   Rocket,
   Settings2,
   TrendingUp,
+  PanelRightClose,
+  PanelRightOpen,
 } from "lucide-react";
 import { CHAT_BUBBLE_CLEARANCE_FROM_MD } from "@/components/chat/bubbleClearance";
 
@@ -55,7 +57,8 @@ import { api } from "@/lib/api";
 import { candleStore } from "@/lib/candle-store";
 import { connectorCapabilities, orderBookVenues } from "@/lib/connector-capabilities";
 import { executorsQuery, priceQuery } from "@/lib/queryClient";
-import { BROWSE_HINT_KEY } from "@/lib/sessionState";
+import { BROWSE_HINT_KEY, TRADE_RIGHT_PANEL_KEY } from "@/lib/sessionState";
+import { draftChartProps } from "@/lib/draftChartProps";
 import type { ChartPriceMapping, ExecutorType, PickSlot } from "@/components/executor/types";
 import {
   hasRememberedMarket,
@@ -177,6 +180,16 @@ export function CreateExecutor() {
 
   const [successInfo, setSuccessInfo] = useState<{ id: string; type: ExecutorType; connector: string; pair: string } | null>(null);
   const [rightPanel, setRightPanel] = useState<"config" | "depth">("config");
+  // The whole right column (order form + depth) folds into a thin strip, so the
+  // chart can take the width. Folded, the draft's lines leave the chart too:
+  // only what is live — running executors, positions, orders — stays drawn.
+  const [panelCollapsed, setPanelCollapsed] = useState(() => {
+    try { return localStorage.getItem(TRADE_RIGHT_PANEL_KEY) === "1"; } catch { return false; }
+  });
+  const togglePanel = useCallback((collapsed: boolean) => {
+    setPanelCollapsed(collapsed);
+    try { localStorage.setItem(TRADE_RIGHT_PANEL_KEY, collapsed ? "1" : "0"); } catch { /* storage off */ }
+  }, []);
   // Cold start lands on the market list (FEAT-053): with no remembered market
   // there is nothing to come back to, and the alternative is a chart on a pair
   // the reset effect picked. A URL that names a pair *is* a choice, so it skips
@@ -566,6 +579,14 @@ export function CreateExecutor() {
     }
   }, [executorType, gridConfig.chartProps, positionConfig.chartProps, orderConfig.chartProps, dcaConfig.chartProps, lpConfig.chartProps]);
 
+  // What the chart is handed for the draft: nothing at all while the form is
+  // folded away — a zero price draws no line (TradeChart skips `<= 0`).
+  const shownChartProps = useMemo(
+    () => draftChartProps(chartProps, panelCollapsed),
+    [panelCollapsed, chartProps],
+  );
+
+
   // Chart price set handler.
   //
   // Each per-type panel hands back a fresh config object every render, so naming
@@ -832,16 +853,16 @@ export function CreateExecutor() {
               geckoCandles={venues.some((v) => v.name === connector && v.geckoCandles)}
               lookbackSeconds={gridState.lookbackSeconds}
 
-              startPrice={chartProps.startPrice}
-              endPrice={chartProps.endPrice}
-              limitPrice={chartProps.limitPrice}
-              side={chartProps.side}
-              minSpread={chartProps.minSpread}
-              activePickField={chartProps.activePickField}
-              lineLabels={chartProps.lineLabels}
+              startPrice={shownChartProps.startPrice}
+              endPrice={shownChartProps.endPrice}
+              limitPrice={shownChartProps.limitPrice}
+              side={shownChartProps.side}
+              minSpread={shownChartProps.minSpread}
+              activePickField={shownChartProps.activePickField}
+              lineLabels={shownChartProps.lineLabels}
               onPriceSet={handlePriceSet}
               pricePrecision={pricePrecision}
-              extraLines={chartProps.extraLines}
+              extraLines={shownChartProps.extraLines}
               executorOverlays={mainOverlays}
               positions={mainPositions}
               selectedExecutorId={selectedExecutorId}
@@ -887,6 +908,18 @@ export function CreateExecutor() {
           </div>
         </div>
 
+        {panelCollapsed && (
+          <button
+            data-testid="trade-panel-open"
+            onClick={() => togglePanel(false)}
+            title="Show the order panel"
+            className="order-2 flex shrink-0 items-center justify-center gap-1.5 border-y border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-2 text-[11px] font-medium text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] md:order-none md:w-8 md:flex-col md:border-y-0 md:border-l md:py-3"
+          >
+            <PanelRightOpen className="h-3.5 w-3.5" />
+            <span className="md:[writing-mode:vertical-rl]">Execute</span>
+          </button>
+        )}
+        {!panelCollapsed && (<>
         {/* Vertical resize handle */}
         <div
           className="group/vdrag relative hidden w-1.5 shrink-0 cursor-col-resize md:block border-x border-[var(--color-border)] bg-[var(--color-bg)] hover:bg-[var(--color-primary-fill)]/10 active:bg-[var(--color-primary-fill)]/20 transition-colors"
@@ -926,6 +959,14 @@ export function CreateExecutor() {
               Data
             </button>
             )}
+            <button
+              data-testid="trade-panel-collapse"
+              onClick={() => togglePanel(true)}
+              title="Hide the order panel"
+              className="flex shrink-0 items-center border-l border-[var(--color-border)] px-2 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
+            >
+              <PanelRightClose className="h-3.5 w-3.5" />
+            </button>
           </div>
 
           {activePanel === "config" ? (
@@ -1015,6 +1056,7 @@ export function CreateExecutor() {
             <MarketDepthPanel server={server} connector={connector} pair={pair} />
           )}
         </div>
+        </>)}
       </div>
 
       {/* Success modal */}
