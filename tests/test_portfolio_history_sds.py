@@ -226,6 +226,7 @@ def test_per_range_ttls_survived_the_move():
         "3M": 7200,
         "6M": 14400,
         "1Y": 14400,
+        "ALL": 14400,
     }
 
 
@@ -501,7 +502,7 @@ def test_an_answered_history_is_online(env):
 def test_on_demand_windows_are_not_kept_warm():
     """6H, 12H and 1Y are fetched when opened, not polled for every client."""
     assert set(PORTFOLIO_HISTORY_WARM_RANGES) < set(PORTFOLIO_HISTORY_RANGES)
-    assert {"6H", "12H", "1Y"}.isdisjoint(PORTFOLIO_HISTORY_WARM_RANGES)
+    assert {"6H", "12H", "1Y", "ALL"}.isdisjoint(PORTFOLIO_HISTORY_WARM_RANGES)
 
 
 # ── window bounds sent to the Hummingbot API ──

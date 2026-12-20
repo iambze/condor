@@ -21,10 +21,12 @@ PORTFOLIO_HISTORY_RANGES: Dict[str, Tuple[int, str]] = {
     "3M": (7776000, "1d"),
     "6M": (15552000, "1d"),
     "1Y": (31536000, "1d"),
+    # "ALL": far enough back to reach the first snapshot; the chart starts at it.
+    "ALL": (315360000, "1d"),
 }
 
 # The windows the dashboard socket keeps warm for every connected client. The
-# others (6H, 12H, 6M, 1Y) are fetched on demand when someone opens them and then
+# others (6H, 12H, 6M, 1Y, ALL) are fetched on demand when someone opens them and then
 # cached by their own TTL, so adding a window does not add a permanent poll
 # against the Hummingbot API.
 PORTFOLIO_HISTORY_WARM_RANGES: Tuple[str, ...] = ("1D", "1W", "1M", "3M")
