@@ -22,6 +22,7 @@ import { stopKeepCopy } from "@/lib/executorStopCopy";
 import { formatTimeLimit, readTripleBarrier } from "@/lib/tripleBarrier";
 import { executorsQuery } from "@/lib/queryClient";
 import { ConfirmDialog } from "@/components/agent/ConfirmDialog";
+import { ClosedTradesTab } from "./ClosedTradesTab";
 import { TRADE_BOTTOM_PANE_KEY } from "@/lib/sessionState";
 
 interface TradeBottomPaneProps {
@@ -278,7 +279,9 @@ export function TradeBottomPane({
   const [expanded, setExpanded] = useState(() => {
     try { return localStorage.getItem(TRADE_BOTTOM_PANE_KEY) !== "0"; } catch { return true; }
   });
-  const [tab, setTab] = useState<"executors" | "positions" | "orders">("executors");
+  const [tab, setTab] = useState<"executors" | "positions" | "orders" | "closed">("executors");
+  // Hyperliquid's own closed-trade history, every pair on the wallet.
+  const showClosed = connector.startsWith("hyperliquid");
 
   // Every order resting on the exchange, on every connector: an executor's limit
   // entry is invisible everywhere else until it fills, and the one live order is
@@ -545,6 +548,18 @@ export function TradeBottomPane({
               Open orders ({openOrders.length})
               {isLoadingOrders && <Loader2 className="ml-1 inline h-3 w-3 animate-spin" />}
             </button>
+            {showClosed && (
+              <button
+                onClick={() => setTab("closed")}
+                className={`flex-1 px-3 py-1.5 text-[11px] font-medium transition-colors ${
+                  tab === "closed"
+                    ? "border-b-2 border-[var(--color-primary)] text-[var(--color-primary)]"
+                    : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                }`}
+              >
+                Closed trades
+              </button>
+            )}
             {/* This pane is the slice for one market or pool; Activity is where
                 every executor and position lives, with history and PnL — so the
                 door to it sits beside the tabs that show the slice. */}
@@ -742,6 +757,10 @@ export function TradeBottomPane({
                   </tbody>
                 </table>
               </div>
+            )}
+
+            {showClosed && tab === "closed" && server && (
+              <ClosedTradesTab server={server} pair={pair} connector={connector} active />
             )}
 
             {tab === "orders" && (
