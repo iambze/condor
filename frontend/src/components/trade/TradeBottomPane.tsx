@@ -424,9 +424,14 @@ export function TradeBottomPane({
   // take the same rate-aware path instead of a literal `$` (FU-12).
   const fmtAmt = (val: number) => formatValueDetailed(val, quoteCurrency);
 
+  // This pane is the live slice of one market: only executors still running are
+  // listed. A terminated one showed up as a "Position" row long after its trade
+  // had closed, which read as a position still open. Closed executors — with
+  // their PnL — live in Activity, linked beside the tabs.
   const activeExecutors = executors.filter((e) => isExecutorActive(e.status));
-  const totalPnl = executors.reduce((sum, e) => sum + (e.pnl || 0), 0);
-  const totalVolume = executors.reduce((sum, e) => sum + (e.volume || 0), 0);
+  const closedCount = executors.length - activeExecutors.length;
+  const totalPnl = activeExecutors.reduce((sum, e) => sum + (e.pnl || 0), 0);
+  const totalVolume = activeExecutors.reduce((sum, e) => sum + (e.volume || 0), 0);
 
   type SortCol = "status" | "pnl" | "pnl_pct" | "volume" | "age";
   const [sortCol, setSortCol] = useState<SortCol>("age");
@@ -441,14 +446,9 @@ export function TradeBottomPane({
   }, []);
 
   const sortedExecutors = useMemo(() => {
-    const arr = [...executors];
+    const arr = executors.filter((e) => isExecutorActive(e.status));
     const dir = sortAsc ? 1 : -1;
     arr.sort((a, b) => {
-      // Always pin active executors to the top
-      const aActive = isExecutorActive(a.status) ? 1 : 0;
-      const bActive = isExecutorActive(b.status) ? 1 : 0;
-      if (aActive !== bActive) return bActive - aActive;
-
       switch (sortCol) {
         case "status": return (b.timestamp - a.timestamp) * dir;
         case "pnl": return (a.pnl - b.pnl) * dir;
@@ -470,14 +470,11 @@ export function TradeBottomPane({
       >
         <div className="flex items-center gap-3">
           <span>
-            {executors.length} executor{executors.length !== 1 ? "s" : ""}
-            {activeExecutors.length > 0 && (
-              <span className="text-[var(--color-green)]"> ({activeExecutors.length} active)</span>
-            )}
+            {activeExecutors.length} running executor{activeExecutors.length !== 1 ? "s" : ""}
             {" · "}
             {positions.length} position{positions.length !== 1 ? "s" : ""}
           </span>
-          {executors.length > 0 && (
+          {activeExecutors.length > 0 && (
             <>
               <span className="text-[var(--color-border)]">|</span>
               <span style={{ color: pnlColor(totalPnl) }} className="font-mono font-medium">
@@ -522,7 +519,7 @@ export function TradeBottomPane({
                   : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
               }`}
             >
-              Executors ({executors.length}
+              Executors ({activeExecutors.length}
               {elsewhereExecutors.length > 0 && ` + ${elsewhereExecutors.length}`})
             </button>
             <button
@@ -584,7 +581,15 @@ export function TradeBottomPane({
                   {sortedExecutors.length === 0 ? (
                     <tr>
                       <td colSpan={11} className="px-3 py-3 text-center text-[var(--color-text-muted)]">
-                        No executors for this pair
+                        No running executors for this pair
+                        {closedCount > 0 && (
+                          <span data-testid="closed-executors-note">
+                            {" "}· {closedCount} closed — history in{" "}
+                            <Link to="/bots" className="text-[var(--color-primary)] hover:underline">
+                              Activity
+                            </Link>
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ) : (
