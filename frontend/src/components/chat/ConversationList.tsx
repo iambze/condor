@@ -5,6 +5,7 @@ import {
   Archive,
   ArchiveRestore,
   Check,
+  ChevronsDownUp,
   Loader2,
   Pencil,
   Share2,
@@ -149,6 +150,15 @@ export const ConversationList = memo(function ConversationList({
       }
       return next;
     });
+  // Every open agent folded at once, written down like a single fold is.
+  const collapseAll = () => {
+    setOpenGroups({});
+    try {
+      localStorage.setItem(RAIL_OPEN_GROUPS_KEY, "{}");
+    } catch {
+      /* private mode: it lasts the session */
+    }
+  };
   const [showAll, setShowAll] = useState<Record<string, boolean>>({});
 
   // The rail mounts with the chat workspace, so "always" is one fetch per
@@ -431,6 +441,7 @@ export const ConversationList = memo(function ConversationList({
     (g) => g.items.length === 0 && g.slug !== CHAT_SLUG && !isFootGroup(g.slug),
   );
   const foot = groups.filter((g) => isFootGroup(g.slug));
+  const anyOpen = groups.some((g) => isExpanded(g.slug, g.items.length));
 
   const renderGroup = (g: (typeof groups)[number]) => {
     const expanded = isExpanded(g.slug, g.items.length);
@@ -483,8 +494,20 @@ export const ConversationList = memo(function ConversationList({
           </div>
         )}
         {talked.length > 0 && (
-          <div className="px-4 pb-1.5 pt-2 text-xs font-medium text-[var(--color-text-muted)]">
-            Your chats
+          <div className="flex items-center gap-2 pb-1.5 pl-4 pr-3 pt-2 text-xs font-medium text-[var(--color-text-muted)]">
+            <span className="min-w-0 flex-1 truncate">Your chats</span>
+            {/* Only offered when there is something to fold. */}
+            {anyOpen && (
+              <button
+                data-testid="rail-collapse-all"
+                onClick={collapseAll}
+                title="Fold every agent's chats"
+                className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs font-medium text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
+              >
+                <ChevronsDownUp className="h-3 w-3" />
+                Collapse all
+              </button>
+            )}
           </div>
         )}
         {talked.map((g) => renderGroup(g))}
