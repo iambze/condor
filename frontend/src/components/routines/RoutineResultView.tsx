@@ -39,7 +39,12 @@ function AuthImage({ src, alt, className }: { src: string; alt: string; classNam
   );
 }
 
+/** A value longer than this is a sentence, not a figure (condor/reports/builder.py). */
+const KPI_TEXT_CHARS = 24;
+
 function KpiBar({ kpis }: { kpis: KpiSection[] }) {
+  // One prose value sets the whole bar at the table's size, so tiles match.
+  const text = kpis.some((k) => String(k.value ?? "").length > KPI_TEXT_CHARS);
   return (
     <div className="flex gap-3 flex-wrap mb-3">
       {kpis.map((k, i) => (
@@ -50,7 +55,10 @@ function KpiBar({ kpis }: { kpis: KpiSection[] }) {
           <div className="text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
             {k.label}
           </div>
-          <div className="text-lg font-bold text-[var(--color-text)] mt-0.5">
+          <div
+            data-kpi-value
+            className={`mt-0.5 text-[var(--color-text)] ${text ? "text-xs font-medium" : "text-lg font-bold"}`}
+          >
             {k.value}
           </div>
           {k.delta && (
