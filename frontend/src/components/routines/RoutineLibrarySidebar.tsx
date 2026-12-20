@@ -1,5 +1,22 @@
-import { Brain, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock, Search, Square, X, Zap } from "lucide-react";
+import {
+  Brain,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronUp,
+  Clock,
+  LayoutDashboard,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  Square,
+  X,
+  Zap,
+} from "lucide-react";
 import { useMemo, useState } from "react";
+
+import { ROUTINE_OPEN_GROUPS_KEY } from "@/lib/sessionState";
 
 import type { RoutineInfo, RoutineInstance } from "@/lib/api";
 import { formatRelativeTime, toMs } from "@/lib/formatters";
@@ -44,6 +61,9 @@ export function RoutineLibrarySidebar({
   listRef,
   reportInfo,
   phone,
+  onHome,
+  homeActive = false,
+  showRuns = true,
 }: {
   /** Every routine, for the bubbles' counts — not just the ones in scope. */
   routines: RoutineInfo[];
@@ -67,6 +87,15 @@ export function RoutineLibrarySidebar({
    *  time: `"full"` is the list filling the screen, `"hidden"` the report's
    *  turn. Neither applies from md up, where the two sit side by side. */
   phone?: "full" | "hidden";
+  /**
+   * The `/routines` page's home. Given, the column leads with a "Home" row,
+   * folds away behind a labelled "Routines" band instead of the 48px rail, and
+   * leaves the runs to the home page.
+   */
+  onHome?: () => void;
+  homeActive?: boolean;
+  /** The runs strip at the column's foot — the home page lists them instead. */
+  showRuns?: boolean;
 }) {
   const agents = useMemo(() => routineAgents(routines), [routines]);
   const condorCount = routines.filter((r) => !routineAgent(r)).length;
@@ -98,6 +127,52 @@ export function RoutineLibrarySidebar({
     return runs.filter((i) => keep.has(i.instance_id));
   }, [runs, showAllRuns]);
   const hiddenRuns = runs.length - shownRuns.length;
+
+  // The owners whose folder is open. Closed is the default, as on the chat
+  // rail, and what the reader opens is remembered across reloads.
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(readOpenGroups);
+  const writeOpenGroups = (next: Record<string, boolean>) => {
+    try {
+      localStorage.setItem(ROUTINE_OPEN_GROUPS_KEY, JSON.stringify(next));
+    } catch {
+      /* private mode: it lasts the session */
+    }
+  };
+  const setGroupOpen = (owner: string, open: boolean) =>
+    setOpenGroups((prev) => {
+      const next = { ...prev };
+      if (open) next[owner] = true;
+      else delete next[owner];
+      writeOpenGroups(next);
+      return next;
+    });
+  const collapseAll = () => {
+    setOpenGroups({});
+    writeOpenGroups({});
+  };
+  // Condor's library first, then each agent's, in the order the list has them.
+  const groups = useMemo(() => {
+    const byOwner = new Map<string, RoutineInfo[]>();
+    for (const r of listed) {
+      const owner = routineAgent(r) ?? CONDOR_GROUP;
+      if (!byOwner.has(owner)) byOwner.set(owner, []);
+      byOwner.get(owner)!.push(r);
+    }
+    return [...byOwner.entries()]
+      .sort(([a], [b]) => (a === CONDOR_GROUP ? -1 : b === CONDOR_GROUP ? 1 : a.localeCompare(b)))
+      .map(([owner, items]) => ({ owner, items }));
+  }, [listed]);
+  // A search opens every folder holding a match: a hit behind a closed folder
+  // would read as no hit at all.
+  const searching = search.trim() !== "";
+  const isOpen = (owner: string) => searching || !!openGroups[owner];
+  const anyOpen = !searching && groups.some((g) => openGroups[g.owner]);
+  const liveRoutines = useMemo(
+    () => new Set(instances.filter((i) => live(i.status)).map((i) => i.routine_name)),
+    [instances],
+  );
+  const isLive = (r: RoutineInfo) =>
+    liveRoutines.has(r.name) || [...liveRoutines].some((n) => n.split("/").pop() === r.name.split("/").pop());
 
   /** One scope bubble. `"routine"` is the older spelling of `"condor"`. */
   const bubble = (
@@ -132,6 +207,47 @@ export function RoutineLibrarySidebar({
     );
   };
 
+  // Folded on the page: a labelled band, the twin of the chat rail's "Chats".
+  if (compact && onHome) {
+    const liveCount = instances.filter((i) => live(i.status)).length;
+    return (
+      <aside
+        className={`w-10 shrink-0 flex-col items-center gap-3 border-r border-[var(--color-border)] bg-[var(--color-bg)] pb-2 ${
+          "hidden md:flex"
+        }`}
+      >
+        <button
+          data-testid="routine-rail-open"
+          onClick={onToggleCompact}
+          className="flex w-full flex-col items-center gap-1.5 border-b border-[var(--color-border)] bg-[var(--color-surface)] py-3 text-[11px] font-medium text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
+          title="Show the routine library"
+        >
+          <PanelLeftOpen className="h-4 w-4" />
+          <span className="rotate-180 [writing-mode:vertical-rl]">Routines</span>
+        </button>
+        <button
+          onClick={onHome}
+          title="Home"
+          className={`rounded p-1 transition-colors hover:bg-[var(--color-surface-hover)] ${
+            homeActive ? "text-[var(--color-primary)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+          }`}
+        >
+          <LayoutDashboard className="h-4 w-4" />
+        </button>
+        {liveCount > 0 && (
+          <button
+            onClick={onHome}
+            className="flex flex-col items-center gap-0.5 rounded p-1 text-emerald-400 transition-colors hover:bg-[var(--color-surface-hover)]"
+            title={`${liveCount} run${liveCount !== 1 ? "s" : ""} going`}
+          >
+            <Zap className="h-4 w-4" />
+            <span className="text-[9px] font-bold">{liveCount}</span>
+          </button>
+        )}
+      </aside>
+    );
+  }
+
   return (
     <div
       className={`flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)] transition-all ${
@@ -147,6 +263,20 @@ export function RoutineLibrarySidebar({
       }`}
     >
       {/* Header */}
+      {onHome ? (
+        <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--color-border)] pl-3">
+          <span className="text-xs font-bold uppercase tracking-wider text-[var(--color-text-muted)]">Routines</span>
+          <button
+            data-testid="routine-rail-collapse"
+            onClick={onToggleCompact}
+            className="hidden items-center gap-1.5 self-stretch border-l border-[var(--color-border)] px-2.5 text-[11px] font-medium text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] md:flex"
+            title="Hide the routine library"
+          >
+            <PanelLeftClose className="h-4 w-4" />
+            Hide
+          </button>
+        </div>
+      ) : (
       <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-2.5">
         {!compact && (
           <span className="text-xs font-bold uppercase tracking-wider text-[var(--color-text-muted)]">
@@ -161,6 +291,25 @@ export function RoutineLibrarySidebar({
           {compact ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronLeft className="h-3.5 w-3.5" />}
         </button>
       </div>
+      )}
+
+      {onHome && (
+        <div className="border-b border-[var(--color-border)] px-2 py-1.5">
+          <button
+            data-testid="routines-home-link"
+            onClick={onHome}
+            aria-current={homeActive ? "page" : undefined}
+            className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-medium transition-colors ${
+              homeActive
+                ? "bg-[var(--color-primary-fill)]/10 text-[var(--color-primary)]"
+                : "text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]"
+            }`}
+          >
+            <LayoutDashboard className="h-3.5 w-3.5" />
+            Home
+          </button>
+        </div>
+      )}
 
       {!compact && (
         <>
@@ -202,24 +351,19 @@ export function RoutineLibrarySidebar({
       {/* The routines themselves */}
       <div
         ref={listRef}
-        className={`flex-1 overflow-y-auto scrollbar-thin ${compact ? "" : "space-y-1.5 p-2"}`}
+        className={`flex-1 overflow-y-auto scrollbar-thin ${compact ? "" : "space-y-0.5 p-2"}`}
       >
         {listed.length === 0 && !compact && (
           <p className="px-1 py-6 text-center text-[11px] text-[var(--color-text-muted)]">
             {routines.length === 0 ? "No routines available" : "No matches"}
           </p>
         )}
-        {listed.map((r) => {
-          const isActive = r.name === activeSource;
-          const hasActiveInstance = instances.some(
-            (i) => i.routine_name === r.name && live(i.status),
-          );
-          const owner = routineAgent(r);
-          const displayName = r.name.replace(/_/g, " ");
-          const info = reportInfo.get(r.name);
-          const reportCount = info?.count ?? r.report_count;
-
-          if (compact) {
+        {compact &&
+          listed.map((r) => {
+            const isActive = r.name === activeSource;
+            const hasActiveInstance = isLive(r);
+            const owner = routineAgent(r);
+            const displayName = r.name.replace(/_/g, " ");
             return (
               <button
                 key={r.name}
@@ -243,76 +387,102 @@ export function RoutineLibrarySidebar({
                 )}
               </button>
             );
-          }
+          })}
 
-          return (
-            <button
-              key={r.name}
-              onClick={() => onSelect(r.name)}
-              {...(isActive ? { "data-active-source": true } : {})}
-              className={`block w-full rounded-lg border p-2.5 text-left transition-all ${
-                isActive
-                  ? "border-[var(--color-primary)]/40 bg-[var(--color-primary-fill)]/5"
-                  : "border-[var(--color-border)] bg-[var(--color-bg)] hover:border-[var(--color-primary)]/30 hover:bg-[var(--color-surface-hover)]"
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  {hasActiveInstance && (
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_4px_theme(colors.emerald.400)]" />
+        {!compact && groups.length > 0 && (
+          <div className="flex items-center gap-2 px-1 pb-0.5 text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+            <span className="min-w-0 flex-1 truncate">Library</span>
+            {anyOpen && (
+              <button
+                data-testid="routine-collapse-all"
+                onClick={collapseAll}
+                title="Fold every folder"
+                className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 normal-case tracking-normal transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
+              >
+                <ChevronsDownUp className="h-3 w-3" />
+                Collapse all
+              </button>
+            )}
+          </div>
+        )}
+        {!compact &&
+          groups.map(({ owner, items }) => {
+            const open = isOpen(owner);
+            const isCondor = owner === CONDOR_GROUP;
+            const liveCount = items.filter(isLive).length;
+            const holdsActive = items.some((r) => r.name === activeSource);
+            return (
+              <div key={owner} data-testid="routine-group" data-owner={owner}>
+                <button
+                  onClick={() => setGroupOpen(owner, !openGroups[owner])}
+                  aria-expanded={open}
+                  title={isCondor ? "Condor's own routines" : `Routines of the ${formatSlug(owner)} agent`}
+                  className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--color-surface-hover)] ${
+                    holdsActive && !open ? "font-semibold text-[var(--color-primary)]" : "font-medium text-[var(--color-text)]"
+                  }`}
+                >
+                  {isCondor ? (
+                    <Zap className="h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" />
+                  ) : (
+                    <Brain className="h-3.5 w-3.5 shrink-0 text-purple-400" />
                   )}
-                  <span
-                    className={`truncate text-xs font-semibold ${
-                      isActive ? "text-[var(--color-text)]" : "text-[var(--color-text)]/90"
-                    }`}
-                  >
-                    {displayName}
-                  </span>
-                </div>
-                {reportCount > 0 && (
-                  <span className="shrink-0 rounded-full bg-[var(--color-surface-hover)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--color-text-muted)]">
-                    {reportCount}
-                  </span>
-                )}
-              </div>
-              {owner && (
-                <span className="mt-1 inline-flex items-center gap-0.5 rounded bg-purple-500/10 px-1 py-0.5 text-[8px] font-bold uppercase text-purple-400">
-                  <Brain className="h-2 w-2" />
-                  {owner}
-                </span>
-              )}
-              <p className="mt-1 truncate text-[10px] text-[var(--color-text-muted)]">
-                {info ? info.title : r.description}
-              </p>
-              <div className="mt-1 flex items-center gap-1.5">
-                {info ? (
-                  <>
-                    <span className="text-[9px] text-[var(--color-text-muted)]/60">
-                      {formatRelativeTime(info.created_at)}
+                  <span className="min-w-0 flex-1 truncate">{isCondor ? "Condor" : formatSlug(owner)}</span>
+                  {liveCount > 0 && (
+                    <span
+                      className="shrink-0 rounded-md border border-[var(--color-green)]/30 bg-[var(--color-green)]/10 px-1.5 py-px text-[10px] font-medium text-[var(--color-green)]"
+                      title={`${liveCount} running or scheduled`}
+                    >
+                      Live
                     </span>
-                    {info.tags.slice(0, 2).map((tag) => (
-                      <span
-                        key={tag}
-                        className="rounded bg-[var(--color-surface-hover)] px-1 py-0.5 text-[8px] text-[var(--color-text-muted)]/60"
-                      >
-                        #{tag}
-                      </span>
-                    ))}
-                  </>
-                ) : (
-                  <span className="text-[9px] italic text-[var(--color-text-muted)]/40">
-                    No reports yet
+                  )}
+                  <span className="shrink-0 rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-px text-[10px] font-medium tabular-nums text-[var(--color-text-muted)]">
+                    {items.length}
                   </span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)] transition-transform ${open ? "" : "-rotate-90"}`}
+                  />
+                </button>
+                {open && (
+                  <div className="pb-1">
+                    {items.map((r) => {
+                      const isActive = r.name === activeSource;
+                      const info = reportInfo.get(r.name);
+                      const running = isLive(r);
+                      return (
+                        <button
+                          key={r.name}
+                          data-testid="routine-row"
+                          onClick={() => onSelect(r.name)}
+                          {...(isActive ? { "data-active-source": true } : {})}
+                          title={info ? `${r.description}\nLatest: ${info.title}` : r.description}
+                          className={`flex w-full items-center gap-2 rounded-lg py-1 pl-7 pr-2 text-left text-xs transition-colors ${
+                            isActive
+                              ? "bg-[var(--color-primary-fill)]/10 font-semibold text-[var(--color-text)]"
+                              : "text-[var(--color-text)]/90 hover:bg-[var(--color-surface-hover)]"
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                              running ? "bg-emerald-400 shadow-[0_0_4px_theme(colors.emerald.400)]" : "bg-transparent"
+                            }`}
+                          />
+                          <span className="min-w-0 flex-1 truncate">{r.name.split("/").pop()!.replace(/_/g, " ")}</span>
+                          <span className="shrink-0 text-[10px] font-normal text-[var(--color-text-muted)]/70">
+                            {info ? formatRelativeTime(info.created_at) : "—"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
-            </button>
-          );
-        })}
+            );
+          })}
       </div>
 
       {/* What has been run, live or finished — the launcher page's strip, which
           was the only place a run that wrote no report could be found. */}
-      {!compact && runs.length > 0 && (
+      {!compact && showRuns && runs.length > 0 && (
         <div className="max-h-52 shrink-0 overflow-y-auto border-t border-[var(--color-border)] scrollbar-thin">
           <h3 className="sticky top-0 bg-[var(--color-surface)] px-3 pb-1 pt-2 text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-muted)]">
             Runs <span className="font-medium opacity-60">{runs.length}</span>
@@ -415,6 +585,19 @@ export function RoutineLibrarySidebar({
  * kept because a busy day is dozens of runs pushing the routines off screen.
  */
 const RUNS_COLLAPSED_LIMIT = 6;
+
+/** The folder of Condor's own routines, beside one per agent. */
+const CONDOR_GROUP = "condor";
+
+/** The folders left open last time, or none (or anything unreadable). */
+function readOpenGroups(): Record<string, boolean> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ROUTINE_OPEN_GROUPS_KEY) || "{}");
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
 
 function Kbd({ children }: { children: React.ReactNode }) {
   return (

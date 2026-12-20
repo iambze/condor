@@ -199,6 +199,20 @@ export const SIDE_SPLIT_KEY = "condor.workspace.side-split";
 export const RAIL_OPEN_GROUPS_KEY = "condor.rail.open-groups";
 
 /**
+ * Which owners' folders the `/routines` library has open, as
+ * `{ [owner]: true }` — `"condor"` or an agent's slug. Folders start closed;
+ * what the reader opens stays open across reloads, as the chat rail's do.
+ * KEPT, like `RAIL_OPEN_GROUPS_KEY`.
+ */
+export const ROUTINE_OPEN_GROUPS_KEY = "condor.routines.open-groups";
+
+/**
+ * Whether the `/routines` library column is shown or hidden behind its
+ * "Routines" band. KEPT, like `CHAT_RAIL_OPEN_KEY`: a disclosure, nothing more.
+ */
+export const ROUTINE_RAIL_OPEN_KEY = "condor.routines.rail.open";
+
+/**
  * Where the reader put the split between the transcript and the workspace
  * pane, as a fraction of the row (ARCH-273, ARCH-291).
  *
