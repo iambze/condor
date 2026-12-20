@@ -13,7 +13,9 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { HyperliquidClosedTrade } from "@/lib/api";
-import { ClosedTradesTab, closedTotals } from "./ClosedTradesTab";
+import { closedTotals } from "@/lib/closedTrades";
+
+import { ClosedTradesTab } from "./ClosedTradesTab";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;

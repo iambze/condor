@@ -112,6 +112,7 @@ _DEFAULTS: Dict[ServerDataType, DataTypeDefaults] = {
                 "1W": 600,
                 "1M": 3600,
                 "3M": 7200,
+                "6M": 14400,
                 "1Y": 14400,
             },
         ),

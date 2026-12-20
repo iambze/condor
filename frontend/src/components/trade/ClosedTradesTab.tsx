@@ -3,11 +3,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 
-import { api, type HyperliquidClosedTrade } from "@/lib/api";
+import { api } from "@/lib/api";
+import { CLOSED_TRADES_QUERY, closedTotals, closedTradesQuery } from "@/lib/closedTrades";
 import { formatPriceSig, pnlColor } from "@/lib/formatters";
 
-/** Every closed perp trade on the Hyperliquid wallet, all pairs, newest first. */
-export const CLOSED_TRADES_QUERY = "hl-closed-trades";
 const REFETCH_MS = 60_000;
 const PERP_CONNECTOR = "hyperliquid_perpetual";
 
@@ -26,29 +25,22 @@ function fmtSize(v: number): string {
   return v >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 0 }) : String(+v.toPrecision(6));
 }
 
-export function closedTotals(trades: HyperliquidClosedTrade[]) {
-  const net = trades.reduce((s, t) => s + t.net_pnl, 0);
-  const fees = trades.reduce((s, t) => s + t.fee, 0);
-  const wins = trades.filter((t) => t.net_pnl > 0).length;
-  return { count: trades.length, net, fees, winRate: trades.length ? wins / trades.length : 0 };
-}
-
 interface Props {
   server: string;
   pair: string;
   connector: string;
   active: boolean;
+  /** How far back to read. The Portfolio reads a year, for its period tile. */
+  days?: number;
 }
 
-export function ClosedTradesTab({ server, pair, connector, active }: Props) {
+export function ClosedTradesTab({ server, pair, connector, active, days = 90 }: Props) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState("");
   const { data, isLoading, error } = useQuery({
-    queryKey: [CLOSED_TRADES_QUERY, server],
-    queryFn: () => api.getHyperliquidClosedTrades(server),
+    ...closedTradesQuery(server, days),
     enabled: !!server && active,
     refetchInterval: active ? REFETCH_MS : false,
-    staleTime: REFETCH_MS / 2,
   });
   const save = useMutation({
     mutationFn: (address: string) => api.setHyperliquidWallet(server, address),
@@ -102,7 +94,7 @@ export function ClosedTradesTab({ server, pair, connector, active }: Props) {
 
   const trades = data.trades;
   if (trades.length === 0) {
-    return <p className="py-3 text-center text-[var(--color-text-muted)]">No closed trades in the last 90 days</p>;
+    return <p className="py-3 text-center text-[var(--color-text-muted)]">No closed trades in the last {days} days</p>;
   }
   const totals = closedTotals(trades);
 
@@ -112,7 +104,7 @@ export function ClosedTradesTab({ server, pair, connector, active }: Props) {
         data-testid="closed-totals"
         className="flex gap-4 border-b border-[var(--color-border)] px-3 py-1 text-[10px] text-[var(--color-text-muted)]"
       >
-        <span>{totals.count} trades · 90 days</span>
+        <span>{totals.count} trades · {days} days</span>
         <span>Win {Math.round(totals.winRate * 100)}%</span>
         <span>
           Net <span style={{ color: pnlColor(totals.net) }}>{fmtUsd(totals.net)}</span>
