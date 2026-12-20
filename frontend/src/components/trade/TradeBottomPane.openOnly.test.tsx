@@ -121,8 +121,9 @@ describe("TradeBottomPane lists running executors only", () => {
   it("hides a terminated executor and leaves the running one", async () => {
     await mount([CLOSED, RUNNING]);
     const text = document.body.textContent ?? "";
-    expect(text).toContain("G1zhCam1");
-    expect(text).not.toContain("3tXy8JVL");
+    const cells = [...document.querySelectorAll('[data-testid="executor-pair"]')];
+    expect(cells.map((c) => c.getAttribute("title"))).toEqual(["G1zhCam1KozDiM55"]);
+    expect(document.querySelector('[title="3tXy8JVLYJ71JkrF"]')).toBeNull();
     expect(tabLabel()).toBe("Executors (1)");
     expect(text).toContain("1 running executor");
   });
@@ -136,10 +137,22 @@ describe("TradeBottomPane lists running executors only", () => {
 
   it("points to Activity when only closed executors exist", async () => {
     await mount([CLOSED]);
-    expect(document.body.textContent).not.toContain("3tXy8JVL");
+    expect(document.querySelector('[data-testid="executor-pair"]')).toBeNull();
     expect(tabLabel()).toBe("Executors (0)");
     const note = document.querySelector('[data-testid="closed-executors-note"]');
     expect(note?.textContent).toContain("1 closed");
     expect(note?.querySelector("a")?.getAttribute("href")).toBe("/bots");
+  });
+});
+
+describe("TradeBottomPane names executors by pair", () => {
+  it("shows the trading pair, not the executor id, with the id on hover", async () => {
+    await mount([RUNNING]);
+    const cell = document.querySelector('[data-testid="executor-pair"]');
+    expect(cell?.textContent).toBe("WLD-USD");
+    expect(cell?.getAttribute("title")).toBe("G1zhCam1KozDiM55");
+    const headers = [...document.querySelectorAll("th")].map((th) => th.textContent?.trim());
+    expect(headers).toContain("Pair");
+    expect(headers).not.toContain("ID");
   });
 });
