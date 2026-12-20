@@ -356,31 +356,41 @@ describe("Portfolio Trades tile", () => {
 });
 
 describe("Portfolio Closed trades tab", () => {
-  it("lists the year's closed trades from the address", async () => {
+  const trade = (hoursAgo: number) => ({
+    coin: "UNI",
+    trading_pair: "UNI-USD",
+    side: "SHORT",
+    time: Date.now() - hoursAgo * 3600_000,
+    size: 10,
+    entry_price: 4.2,
+    exit_price: 4.0,
+    closed_pnl: 2,
+    fee: 0.1,
+    net_pnl: 1.9,
+    liquidation: false,
+    oid: hoursAgo,
+  });
+  beforeEach(() => {
     calls.getHyperliquidClosedTrades.mockResolvedValue({
       address: "0x" + "a".repeat(40),
-      trades: [
-        {
-          coin: "UNI",
-          trading_pair: "UNI-USD",
-          side: "SHORT",
-          time: Date.now() - 3600_000,
-          size: 10,
-          entry_price: 4.2,
-          exit_price: 4.0,
-          closed_pnl: 2,
-          fee: 0.1,
-          net_pnl: 1.9,
-          liquidation: false,
-          oid: 1,
-        },
-      ],
+      // Two inside 7D, one 40 days old.
+      trades: [trade(1), trade(30), trade(24 * 40)],
     });
-    await render("/portfolio?tab=closed");
+  });
 
-    expect(button("Closed trades")?.textContent).toContain("(1)");
-    expect(container.querySelectorAll('[data-testid="closed-trade-row"]').length).toBe(1);
-    expect(container.textContent).toContain("1 trades · 365 days");
+  it("lists and counts only the trades closed in the period (7D)", async () => {
+    await render("/portfolio?tab=closed");
+    expect(calls.getHyperliquidClosedTrades).toHaveBeenCalledWith("s1", 365);
+    expect(button("Closed trades")?.textContent).toContain("(2)");
+    expect(container.querySelectorAll('[data-testid="closed-trade-row"]').length).toBe(2);
+    expect(container.textContent).toContain("2 trades · 7D");
+  });
+
+  it("follows a longer period (6M)", async () => {
+    await render("/portfolio?tab=closed&period=6M");
+    expect(button("Closed trades")?.textContent).toContain("(3)");
+    expect(container.querySelectorAll('[data-testid="closed-trade-row"]').length).toBe(3);
+    expect(container.textContent).toContain("3 trades · 6M");
   });
 });
 
