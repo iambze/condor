@@ -80,7 +80,7 @@ function getChartColors() {
 // ── KPI helpers ──
 
 /** The API's range keys (URL `period` too); the labels are what the menu shows. */
-const TIME_PERIODS = ["12H", "1D", "1W", "1M", "6M", "1Y"] as const;
+const TIME_PERIODS = ["12H", "1D", "1W", "1M", "6M", "ALL"] as const;
 type TimePeriod = (typeof TIME_PERIODS)[number];
 const DEFAULT_PERIOD: TimePeriod = "1W";
 const PERIOD_LABELS: Record<TimePeriod, string> = {
@@ -89,10 +89,14 @@ const PERIOD_LABELS: Record<TimePeriod, string> = {
   "1W": "7D",
   "1M": "30D",
   "6M": "6M",
-  "1Y": "1Y",
+  ALL: "All",
 };
 function periodLabel(p: string): string {
   return PERIOD_LABELS[p as TimePeriod] ?? p;
+}
+/** The period as it reads inside a sentence ("3 in 7D", "3 in all time"). */
+function periodPhrase(p: string): string {
+  return p === "ALL" ? "all time" : periodLabel(p);
 }
 function isTimePeriod(p: string | null): p is TimePeriod {
   return !!p && (TIME_PERIODS as readonly string[]).includes(p);
@@ -107,7 +111,7 @@ const PERIOD_SECONDS: Record<string, number> = {
   "1W": 604800,
   "1M": 2592000,
   "6M": 15552000,
-  "1Y": 31536000,
+  ALL: 315360000,
 };
 
 /** The Trades tile reads a year of closed trades and keeps the period's. */
@@ -265,7 +269,7 @@ function DashboardStrip({
           mainValue={formatCurrency(convertFromUsd(totalUsd), currencySymbol)}
           pnl={portfolioPnl != null ? convertFromUsd(portfolioPnl) : undefined}
           // A change in *value*, not a PnL: a deposit moves it as much as a trade.
-          pnlTitle={`Change in portfolio value over ${periodLabel(period)}, deposits and withdrawals included`}
+          pnlTitle={`Change in portfolio value over ${periodPhrase(period)}, deposits and withdrawals included`}
           details={`${totalTokens} assets · ${connectorCount} connector${connectorCount !== 1 ? "s" : ""}`}
           currencySymbol={currencySymbol}
         />
@@ -288,10 +292,10 @@ function DashboardStrip({
           pnl={execStats ? convertFromUsd(execStats.pnl) : undefined}
           details={
             execStats
-              ? `${execStats.count} in ${periodLabel(period)} · vol ${formatCurrencyVolume(convertFromUsd(execStats.volume), currencySymbol)}${execStats.converted ? "" : " ⚠"}`
+              ? `${execStats.count} in ${periodPhrase(period)} · vol ${formatCurrencyVolume(convertFromUsd(execStats.volume), currencySymbol)}${execStats.converted ? "" : " ⚠"}`
               : execStatsFailed
-                ? `Could not load ${periodLabel(period)}`
-                : `Loading ${periodLabel(period)}…`
+                ? `Could not load ${periodPhrase(period)}`
+                : `Loading ${periodPhrase(period)}…`
           }
           currencySymbol={currencySymbol}
         />
@@ -317,12 +321,12 @@ function DashboardStrip({
           label="Trades"
           mainValue={tradesReady ? trades.count : "—"}
           pnl={tradesReady && trades.count > 0 ? convertFromUsd(trades.net) : undefined}
-          pnlTitle={`Net realized PnL of the trades closed over ${periodLabel(period)}, fees included`}
+          pnlTitle={`Net realized PnL of the trades closed over ${periodPhrase(period)}, fees included`}
           details={
             tradesReady
               ? trades.count > 0
-                ? `${Math.round(trades.winRate * 100)}% win · fees ${formatCurrency(convertFromUsd(trades.fees), currencySymbol)} · ${periodLabel(period)}`
-                : `None closed in ${periodLabel(period)}`
+                ? `${Math.round(trades.winRate * 100)}% win · fees ${formatCurrency(convertFromUsd(trades.fees), currencySymbol)} · ${periodPhrase(period)}`
+                : `None closed in ${periodPhrase(period)}`
               : closedTradesState === "ok"
                 ? "Set the wallet in Closed trades"
                 : tileGap(closedTradesState, "trades")
@@ -587,7 +591,7 @@ function formatAxisTime(ts: number, range: string) {
   if (INTRADAY_PERIODS.includes(range))
     return d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
   if (range === "1W") return d.toLocaleDateString("en-US", { weekday: "short" });
-  if (range === "6M" || range === "1Y") return d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
+  if (range === "6M" || range === "ALL") return d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
