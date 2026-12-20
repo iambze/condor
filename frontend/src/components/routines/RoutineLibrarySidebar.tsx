@@ -20,7 +20,7 @@ import { ROUTINE_OPEN_GROUPS_KEY } from "@/lib/sessionState";
 
 import type { RoutineInfo, RoutineInstance } from "@/lib/api";
 import { formatRelativeTime, toMs } from "@/lib/formatters";
-import { formatInterval, formatSlug, routineAgent, routineAgents } from "@/lib/routineUtils";
+import { formatInterval, formatSlug, routineAgent } from "@/lib/routineUtils";
 
 /** What the latest report of a routine says about it, for the card's footer. */
 export interface RoutineReportInfo {
@@ -97,7 +97,6 @@ export function RoutineLibrarySidebar({
   /** The runs strip at the column's foot — the home page lists them instead. */
   showRuns?: boolean;
 }) {
-  const agents = useMemo(() => routineAgents(routines), [routines]);
   const condorCount = routines.filter((r) => !routineAgent(r)).length;
   const agentCount = routines.length - condorCount;
 
@@ -181,7 +180,13 @@ export function RoutineLibrarySidebar({
     count: number,
     Icon?: typeof Brain,
   ) => {
-    const on = scope === value || (value === "condor" && scope === "routine");
+    // Three bubbles only — the folders name each agent. A scope narrowed to one
+    // agent (an agent page's link) lights "Agents", the family it belongs to.
+    const narrowedToAgent = !["all", "condor", "routine", "agent"].includes(scope);
+    const on =
+      scope === value ||
+      (value === "condor" && scope === "routine") ||
+      (value === "agent" && narrowedToAgent);
     const agentish = value !== "all" && value !== "condor";
     return (
       <button
@@ -341,9 +346,6 @@ export function RoutineLibrarySidebar({
             {bubble("all", "All", routines.length)}
             {condorCount > 0 && bubble("condor", "Condor", condorCount, Zap)}
             {agentCount > 0 && bubble("agent", "Agents", agentCount, Brain)}
-            {agents.map((slug) =>
-              bubble(slug, formatSlug(slug), 0, Brain),
-            )}
           </div>
         </>
       )}
