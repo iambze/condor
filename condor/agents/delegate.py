@@ -1091,9 +1091,11 @@ async def _notify_done(dt: DelegateTask, bot) -> None:
     #
     # The link is what makes the bell entry worth clicking (CORR-262): a
     # delegation is the one notification whose whole value is a transcript the
-    # user wants to open, and an entry with no link is inert in the bell. There
-    # is no single-delegation route in the SPA, so the honest target is the
-    # agent's own page -- one the router actually resolves.
+    # user wants to open, and an entry with no link is inert in the bell. The
+    # agent's run screen opens one delegation by ``?run=d:{task_id}``, the same
+    # address its runs band links to.
+    from condor.notifications import delegation_link
+
     await announce(
         dt.user_id,
         dt.chat_id,
@@ -1101,5 +1103,5 @@ async def _notify_done(dt: DelegateTask, bot) -> None:
         kind="delegation",
         bot=bot,
         title=f"Delegation · {dt.agent_slug}",
-        link=f"/agents/{dt.agent_slug}",
+        link=delegation_link(dt.agent_slug, dt.task_id),
     )

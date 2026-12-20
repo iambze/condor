@@ -499,7 +499,8 @@ def test_delegation_bell_entry_is_clickable(store, known_users):
     asyncio.run(_notify_done(dt, _Bot()))
 
     item = list_for(USER_A)[0]
-    assert item.link == "/agents/scout"
+    # The delegation itself on the agent's run screen, not just the agent.
+    assert item.link == "/agents/scout?run=d%3At3"
     assert item.title == "Delegation · scout"
 
 
@@ -532,11 +533,11 @@ def test_the_link_survives_the_bell_only_ladder(store, known_users, monkeypatch)
 
     items = list_for(USER_A)
     assert len(items) == 1
-    assert items[0].link == "/agents/scout"
+    assert items[0].link == "/agents/scout?run=d%3At4"
     assert items[0].kind == "delegation"
 
 
-def test_finished_routine_links_to_the_reports_tab(store):
+def test_finished_routine_links_to_its_run(store):
     """Even with no conversation behind the run, the owner is told."""
     from condor.routine_store import RoutineStore
 
@@ -547,8 +548,26 @@ def test_finished_routine_links_to_the_reports_tab(store):
 
     item = list_for(USER_A)[0]
     assert item.kind == "routine"
-    assert item.link == "/routines?tab=reports"
+    # The run itself, not the reports list it would have to be found in.
+    assert item.link == "/routines?routine=daily_pnl&run=i1"
     assert "daily_pnl" in item.text
+
+
+def test_finished_agent_routine_links_to_its_report(store):
+    from condor.routine_store import RoutineStore
+
+    rs = RoutineStore()
+    rs._instances["i2"] = {
+        "routine_name": "scout/probe",
+        "user_id": USER_A,
+        "report_id": "abc123",
+    }
+
+    asyncio.run(rs._report_run("i2", "done", None))
+
+    item = list_for(USER_A)[0]
+    assert item.link == "/routines?agent=scout&routine=probe&report=abc123&run=i2"
+    assert item.title == "Routine · scout/probe"
 
 
 def test_notify_route_counts_a_bell_only_delivery_as_recorded(store, monkeypatch):

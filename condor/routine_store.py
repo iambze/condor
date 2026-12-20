@@ -735,13 +735,18 @@ class RoutineStore:
         # The bell is addressed to the *owner*, not to a conversation, so it is
         # the one surface a scheduled or dashboard-started run can reach.
         try:
-            from condor.notifications import record
+            from condor.notifications import record, routine_link
 
             await record(
                 meta.get("user_id"),
                 text,
                 kind="routine",
-                link="/routines?tab=reports",
+                title=f"Routine · {meta.get('routine_name') or 'run'}",
+                link=routine_link(
+                    meta.get("routine_name"),
+                    instance_id=instance_id,
+                    report_id=meta.get("report_id"),
+                ),
             )
         except Exception:
             logger.debug(
