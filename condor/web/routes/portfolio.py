@@ -145,7 +145,7 @@ async def get_portfolio(
 )
 async def get_portfolio_history(
     name: str,
-    range: str = Query("1D", pattern="^(6H|12H|1D|1W|1M|3M|6M|1Y)$"),
+    range: str = Query("1D", pattern="^(6H|12H|1D|1W|1M|3M|6M|1Y|ALL)$"),
     breakdown: bool = Query(False),
     end: Optional[int] = Query(
         None,
