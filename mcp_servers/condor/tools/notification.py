@@ -30,6 +30,10 @@ async def send_notification(text: str, parse_mode: str = "Markdown") -> dict:
                 # Provenance: the route resolves this to the conversation the
                 # announcement came from, so the chat keeps a trace of it.
                 "session_key": settings.session_key,
+                # Who is announcing, so the bell entry links to that agent's
+                # run rather than nowhere.
+                "agent_slug": settings.agent_slug,
+                "caller_id": settings.caller_id,
             },
         )
     except Exception:
