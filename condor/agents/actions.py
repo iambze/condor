@@ -134,7 +134,9 @@ def _as_gate_call(tool_call: dict[str, Any]) -> dict[str, Any]:
     calls stop a human.
     """
     return {
-        "tool": tool_call.get("name") or tool_call.get("tool") or "",
+        # The wire name first: an ACP call's ``name`` is its display title
+        # (``mcp-hummingbot: stop_executor``), its ``tool`` the dispatchable one.
+        "tool": tool_call.get("tool") or tool_call.get("name") or "",
         "title": tool_call.get("title") or "",
         "input": tool_call.get("input"),
     }

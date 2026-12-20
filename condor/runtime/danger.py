@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -347,6 +348,9 @@ MAX_SNIPPET_HEAD_CHARS = 80
 READ_ONLY_CONFIG_ACTIONS = {"list", "get"}
 
 
+_MCP_DISPLAY_TITLE = re.compile(r"^[A-Za-z0-9_.-]+: ([A-Za-z_][A-Za-z0-9_]*)$")
+
+
 def tool_call_name(tool_call: dict[str, Any]) -> str:
     """The bare tool name, with any MCP prefix stripped.
 
@@ -356,7 +360,14 @@ def tool_call_name(tool_call: dict[str, Any]) -> str:
     has to normalize identically or they disagree about the same call.
     """
     raw_name = tool_call.get("tool", "") or tool_call.get("title", "")
-    return raw_name.rsplit("__", 1)[-1] if "__" in raw_name else raw_name
+    if "__" in raw_name:
+        return raw_name.rsplit("__", 1)[-1]
+    # claude-agent-acp's display title for an MCP call, ``server: tool``. The
+    # wire name is preferred upstream (``normalize_tool_call``); this keeps a
+    # record that only kept the title from reading as an unknown tool, which
+    # would wave a dangerous call through as harmless.
+    match = _MCP_DISPLAY_TITLE.match(raw_name)
+    return match.group(1) if match else raw_name
 
 
 def tool_call_input(tool_call: dict[str, Any]) -> dict[str, Any] | None:

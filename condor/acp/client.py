@@ -109,7 +109,17 @@ def normalize_tool_call(payload: dict[str, Any]) -> dict[str, Any]:
     # ``tool`` deliberately does NOT take the ``kind`` fallback: it is what the
     # danger list and the risk gate dispatch on, and a category is not a tool
     # name. An unreadable one stays empty and those callers fail closed.
-    normalized["tool"] = payload.get("tool") or name
+    #
+    # claude-agent-acp sends the wire name (``mcp__mcp-hummingbot__stop_executor``)
+    # as ``name`` beside a display ``title`` (``mcp-hummingbot: stop_executor``).
+    # The title is for people; dispatching on it made every MCP call read as an
+    # unknown tool, so the danger list, the risk gate and the action log all
+    # missed it. The wire name wins whenever the adapter supplies one.
+    normalized["tool"] = (
+        normalize_tool_title(payload.get("tool"))
+        or normalize_tool_title(payload.get("name"))
+        or name
+    )
     args = payload.get("rawInput")
     if args is None:
         args = payload.get("input")
@@ -484,6 +494,9 @@ class ToolCallEvent:
     status: str  # pending, in_progress, completed, failed
     kind: str = "other"
     input: dict | None = None
+    #: The tool's wire name (``mcp__server__tool``) when the adapter sends one;
+    #: ``title`` stays the display label. Dispatch reads this one.
+    tool: str = ""
 
 
 @dataclass
@@ -491,6 +504,7 @@ class ToolCallUpdate:
     tool_call_id: str
     status: str | None = None
     title: str | None = None
+    tool: str = ""
     output: str | None = None
     #: Arguments, when the adapter supplies them late (FEAT-102).
     #:
@@ -547,6 +561,8 @@ def fold_tool_call_event(
                 "status": event.status,
                 "kind": event.kind,
             }
+            if event.tool:
+                tc["tool"] = event.tool
             if event.input:
                 tc["input"] = event.input
             tc_map[event.tool_call_id] = tc
@@ -554,6 +570,8 @@ def fold_tool_call_event(
         tc["status"] = event.status
         if event.title:
             tc["name"] = event.title
+        if event.tool:
+            tc["tool"] = event.tool
         if event.input:
             tc["input"] = event.input
     else:  # ToolCallUpdate
@@ -563,6 +581,8 @@ def fold_tool_call_event(
                 tc["status"] = event.status
             if event.title:
                 tc["name"] = event.title
+            if getattr(event, "tool", ""):
+                tc["tool"] = event.tool
             if event.output:
                 tc["output"] = event.output
             if event.input:
@@ -1375,6 +1395,7 @@ class ACPClient:
                     status=update.get("status", "pending"),
                     kind=update.get("kind", "other"),
                     input=call["input"],
+                    tool=call["tool"],
                 )
             )
         elif kind == "tool_call_update":
@@ -1395,6 +1416,7 @@ class ACPClient:
                     # an update ("Update the raw input") and claude-agent-acp is
                     # where a call's arguments actually become complete.
                     input=normalize_tool_call(update)["input"],
+                    tool=normalize_tool_title(update.get("name")),
                 )
             )
 

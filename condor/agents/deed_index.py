@@ -56,7 +56,9 @@ reports what that stamp says.
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -85,6 +87,9 @@ from condor.agents.ownership import (
 from condor.memory.paths import CHAT_SLUG
 
 log = logging.getLogger(__name__)
+
+#: An agent slug as it may appear in a tag: no dots, nothing path-like.
+_SAFE_SLUG = re.compile(r"^[A-Za-z0-9_-]+$")
 
 #: How long the walk is reused. The registry half of the fleet map is memoised
 #: for the same minute and for the same reason: the map is polled every five
@@ -282,6 +287,16 @@ def _note_tag(
         tags[run_key].append(tag)
 
 
+def _delegation_agent(directory: Path) -> str:
+    """The agent slug a delegation's ``status.json`` names, or ``""``."""
+    try:
+        record = json.loads((directory / "status.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    slug = record.get("agent_slug") if isinstance(record, dict) else None
+    return slug if isinstance(slug, str) and _SAFE_SLUG.match(slug) else ""
+
+
 def _index_pseudo_run(
     directory: Path,
     strategy: str,
@@ -309,9 +324,13 @@ def _index_pseudo_run(
     rows = read_actions(directory, limit=MAX_ACTION_LINES)
     if not rows:
         return
-    # No ledger means no namespace was written down, so the acting agent is
-    # unrecoverable and the default one is the honest answer.
-    run_key = f"{CHAT_SLUG}.{strategy}"
+    # No ledger means no namespace was written down. A delegation still names
+    # its agent in its own status record, and that agent is the one whose
+    # tag the worker was handed (``deeds.attribution_tag``) -- defaulting it to
+    # Condor spelled a tag no executor carries. Anything else falls back to
+    # the default agent, the honest answer when nothing says otherwise.
+    agent = _delegation_agent(directory) if strategy == DELEGATION_STRATEGY else ""
+    run_key = f"{agent or CHAT_SLUG}.{strategy}"
     # Before the deploy filter below, deliberately: a run whose only deed was
     # opening an executor deploys nothing, and it is precisely the run that
     # needs its tag known.
