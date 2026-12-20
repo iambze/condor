@@ -74,6 +74,8 @@ beforeEach(() => {
   // Refused, so the shortcut's effect is observable without a recorder.
   getUserMedia.mockRejectedValue(new Error("denied"));
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+  // The microphone is only offered to a secure page (HTTPS or localhost).
+  vi.stubGlobal("isSecureContext", true);
   vi.spyOn(console, "error").mockImplementation(() => {});
   container = document.createElement("div");
   document.body.appendChild(container);

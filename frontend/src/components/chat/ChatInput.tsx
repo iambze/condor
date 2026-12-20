@@ -6,6 +6,7 @@ import { useEscapeKey } from "@/hooks/useEscapeKey";
 import { api } from "@/lib/api";
 import { authFetch } from "@/lib/auth-token";
 import { readDraft, writeDraft } from "@/lib/chatDrafts";
+import { microphoneErrorMessage, microphoneUnavailable } from "@/lib/microphone";
 import { CHAT_SURFACE_PROPS, inChatSurface } from "./chatSurface";
 
 /** What the composer will accept, and what the store will keep. Kept in step
@@ -258,6 +259,14 @@ export function ChatInput({
 
   const startRecording = useCallback(async () => {
     setVoiceError(null);
+    // Browsers only expose the microphone to a secure page (HTTPS, or
+    // localhost): over plain HTTP `navigator.mediaDevices` is undefined and no
+    // prompt is ever shown, which used to read as "access denied".
+    const unavailable = microphoneUnavailable();
+    if (unavailable) {
+      setVoiceError(unavailable);
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
@@ -331,8 +340,8 @@ export function ChatInput({
         setRecordingDuration((d) => d + 1);
       }, 1000);
     } catch (err) {
-      console.error("Microphone access denied:", err);
-      setVoiceError("Microphone access denied");
+      console.error("Could not start the microphone:", err);
+      setVoiceError(microphoneErrorMessage(err));
       setRecordingState("idle");
     }
   }, [onSend, commit]);
@@ -643,3 +652,4 @@ async function transcribeAudio(blob: Blob): Promise<string> {
   const data = await res.json();
   return data.text || "";
 }
+
