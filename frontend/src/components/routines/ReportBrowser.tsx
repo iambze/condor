@@ -44,6 +44,8 @@ import {
 import { RoutineConfigForm } from "./RoutineConfigForm";
 import { RoutineHooksPanel } from "./RoutineHooksPanel";
 import { RoutineResultView } from "./RoutineResultView";
+import { RoutinesHome } from "./RoutinesHome";
+import { ROUTINE_RAIL_OPEN_KEY } from "@/lib/sessionState";
 import { ScheduleDropdown } from "./ScheduleDropdown";
 
 /**
@@ -129,7 +131,27 @@ export function ReportBrowser({
   );
   // 550px of pane cannot hold a 256px list and a report: hosted opens on the
   // 48px rail, the page keeps its list, and the toggle still works either way.
-  const [isCompact, setIsCompact] = useState(hosted);
+  // The page remembers whether its column was hidden, as the chat rail does.
+  const [isCompact, setIsCompact] = useState(() => {
+    if (!page) return hosted;
+    try {
+      return localStorage.getItem(ROUTINE_RAIL_OPEN_KEY) === "false";
+    } catch {
+      return false;
+    }
+  });
+  const toggleCompact = useCallback(() => {
+    setIsCompact((v) => {
+      if (page) {
+        try {
+          localStorage.setItem(ROUTINE_RAIL_OPEN_KEY, String(v));
+        } catch {
+          /* private mode: it lasts the session */
+        }
+      }
+      return !v;
+    });
+  }, [page]);
   // The page on a phone: the list or the report, never both squeezed side by
   // side (UX review, phone layout). Opens on the report when the URL named a
   // routine, otherwise on the list. Ignored from md up.
@@ -300,23 +322,29 @@ export function ReportBrowser({
     return map;
   }, [reportGroups]);
 
+  // The page lands on its home, with no routine picked; everywhere else the
+  // first routine in the list is opened once the list loads.
+  const showHome = page && !pickedSource;
+
   // Set initial source once routines load if not set — pick from filtered list
   useEffect(() => {
-    if (!pickedSource && filteredRoutines.length > 0) {
+    if (!page && !pickedSource && filteredRoutines.length > 0) {
       selectSource(filteredRoutines[0].name);
     }
-  }, [pickedSource, filteredRoutines, selectSource]);
+  }, [page, pickedSource, filteredRoutines, selectSource]);
 
   /** Narrowing the list moves the reader into it, rather than stranding them. */
   const changeScope = useCallback(
     (next: string) => {
       setSourceTypeFilter(next);
+      // On the home page a scope narrows the list, not what is on screen.
+      if (page && !activeSource) return;
       const scoped = inScope(routines, next);
       if (!scoped.some((r) => r.name === activeSource)) {
         selectSource(scoped[0]?.name ?? "");
       }
     },
-    [routines, activeSource, selectSource],
+    [page, routines, activeSource, selectSource],
   );
 
   // Unique source types for filter
@@ -390,9 +418,12 @@ export function ReportBrowser({
   );
 
   // Another routine is read from the top — back to "no pick", which is the
-  // newest for a routine the pane was not opened on.
+  // newest for a routine the pane was not opened on — unless the home page
+  // opened it on one report, which is then the pick.
+  const pendingReportRef = useRef<string | null>(null);
   useEffect(() => {
-    setPickedReportId(null);
+    setPickedReportId(pendingReportRef.current);
+    pendingReportRef.current = null;
   }, [activeSource]);
 
   /**
@@ -766,19 +797,62 @@ export function ReportBrowser({
           // On a phone the list fills the screen and has no expand button, so
           // a rail collapsed at desktop width must not follow it down there.
           compact={isCompact && !(page && isPhone)}
-          onToggleCompact={() => setIsCompact((v) => !v)}
+          onToggleCompact={toggleCompact}
           onStopInstance={(id) => stopMutation.mutate(id)}
           stopping={stopMutation.isPending}
           listRef={sidebarRef}
           reportInfo={reportInfo}
           phone={page ? (phonePane === "list" ? "full" : "hidden") : undefined}
+          onHome={
+            page
+              ? () => {
+                  setActiveSource("");
+                  setPhonePane("report");
+                }
+              : undefined
+          }
+          homeActive={showHome}
+          showRuns={!page}
         />
+      )}
+
+      {showHome && (
+        <div className={`min-w-0 flex-1 flex-col ${phonePane === "list" ? "hidden md:flex" : "flex"}`}>
+          <button
+            onClick={() => setPhonePane("list")}
+            className="flex shrink-0 items-center gap-0.5 border-b border-[var(--color-border)] px-3 py-2 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] md:hidden"
+            aria-label="Back to the routine list"
+          >
+            <ChevronLeft className="h-4 w-4" />
+            Routines
+          </button>
+          <RoutinesHome
+            routines={routines}
+            instances={instances}
+            onOpenRoutine={(name) => {
+              selectSource(name);
+              setPhonePane("report");
+            }}
+            onOpenRun={(name) => {
+              selectSource(name);
+              setView("output");
+              setPhonePane("report");
+            }}
+            onOpenReport={(name, reportId) => {
+              pendingReportRef.current = reportId;
+              selectSource(name);
+              setPhonePane("report");
+            }}
+            onStop={(id) => stopMutation.mutate(id)}
+            stopping={stopMutation.isPending}
+          />
+        </div>
       )}
 
       {/* Main content */}
       <div
         className={`min-w-0 flex-1 flex-col ${
-          page && phonePane === "list" ? "hidden md:flex" : "flex"
+          showHome ? "hidden" : page && phonePane === "list" ? "hidden md:flex" : "flex"
         }`}
       >
         {/* Top bar — wraps rather than widening the column: at pane width the

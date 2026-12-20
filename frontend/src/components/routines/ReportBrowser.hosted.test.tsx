@@ -333,12 +333,18 @@ describe("ReportBrowser header, for an agent-owned routine", () => {
     expect(agentBadge()).toBeNull();
   });
 
-  it("still shows the owner prefix on the sidebar rows", async () => {
+  it("files the routine under its owner's folder on the sidebar", async () => {
     await render({ initialSourceTypeFilter: "all" });
 
-    const rows = Array.from(
-      container.querySelectorAll(".w-64 button"),
-    ).map((b) => b.textContent ?? "");
-    expect(rows.some((t) => t.includes("brigado/mm regime detector"))).toBe(true);
+    // The folder names the owner, so its rows need not repeat it.
+    const folder = container.querySelector(
+      "[data-testid=routine-group][data-owner=brigado]",
+    ) as HTMLElement;
+    expect(folder.textContent).toContain("Brigado");
+    await act(async () => (folder.querySelector("button") as HTMLButtonElement).click());
+    const rows = Array.from(folder.querySelectorAll("[data-testid=routine-row]")).map(
+      (b) => b.textContent ?? "",
+    );
+    expect(rows.some((t) => t.includes("mm regime detector"))).toBe(true);
   });
 });
