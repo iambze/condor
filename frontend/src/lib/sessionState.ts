@@ -95,6 +95,8 @@ export const THEME_KEY = "condor_theme";
 
 /** "1" when the colour-blind palette is on, absent otherwise (hooks/useTheme). */
 export const COLORBLIND_KEY = "condor_colorblind";
+/** Settings → Appearance ambiance (accent + tinted surfaces); absent = Condor. */
+export const AMBIANCE_KEY = "condor_ambiance";
 
 /** Which currency amounts are rendered in (hooks/useDisplayCurrency). */
 export const DISPLAY_CURRENCY_KEY = "condor_display_currency";
