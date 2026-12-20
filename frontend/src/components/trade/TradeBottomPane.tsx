@@ -564,7 +564,7 @@ export function TradeBottomPane({
               <table className="w-full text-[11px]">
                 <thead className="sticky top-0 bg-[var(--color-surface)] z-[1]">
                   <tr className="border-b border-[var(--color-border)] text-left text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
-                    <th className="px-3 py-1.5 font-medium">ID</th>
+                    <th className="px-3 py-1.5 font-medium">Pair</th>
                     <th className="px-3 py-1.5 font-medium">Type</th>
                     <th className="px-3 py-1.5 font-medium">Side</th>
                     <SortTh col="status" current={sortCol} asc={sortAsc} onClick={handleSortClick}>Status</SortTh>
@@ -622,8 +622,9 @@ export function TradeBottomPane({
                           onMouseEnter={(e) => handleRowMouseEnter(ex, e)}
                           onMouseLeave={handleRowMouseLeave}
                         >
-                          <td className="px-3 py-1.5 font-mono text-[var(--color-text-muted)]" title={ex.id}>
-                            {ex.id.slice(0, 8)}
+                          {/* The pair, as the "other markets" rows show it; the id stays one hover away. */}
+                          <td className="px-3 py-1.5 text-[var(--color-text)]" title={ex.id} data-testid="executor-pair">
+                            {ex.trading_pair}
                           </td>
                           <td className="px-3 py-1.5">
                             <span className="rounded bg-[var(--color-bg)] px-1.5 py-0.5 text-[10px] font-medium border border-[var(--color-border)]/50">
