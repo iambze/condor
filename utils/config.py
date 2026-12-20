@@ -43,18 +43,31 @@ TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
 
-# Single WEB_URL param: full URL including port if needed (e.g. http://myserver.com:8088)
-# Falls back to WEB_PORT for backward compat, then default 8088
-_web_url_raw = os.environ.get("WEB_URL", "").strip()
-_web_port_raw = os.environ.get("WEB_PORT", "").strip()
+def resolve_web_url_and_port(web_url_raw: str, web_port_raw: str) -> tuple[str, int]:
+    """Return (public URL, port the dashboard listens on).
 
-if _web_url_raw:
-    WEB_URL = _web_url_raw.rstrip("/")
-    _parsed = urlparse(WEB_URL)
-    WEB_PORT = _parsed.port or (443 if _parsed.scheme == "https" else 80)
-else:
-    WEB_PORT = int(_web_port_raw) if _web_port_raw else 8088
-    WEB_URL = f"http://localhost:{WEB_PORT}"
+    WEB_URL is the address users open (what /web links to). An explicit WEB_PORT
+    is the port Condor binds, and wins over the port implied by WEB_URL — so an
+    HTTPS URL served by a reverse proxy (e.g. ``tailscale serve`` on 443 →
+    127.0.0.1:8088) works with ``WEB_URL=https://host`` + ``WEB_PORT=8088``
+    instead of Condor trying to bind 443 itself. Without WEB_PORT, the port
+    comes from WEB_URL as before; without either, localhost:8088.
+    """
+    web_url_raw = (web_url_raw or "").strip()
+    web_port_raw = (web_port_raw or "").strip()
+    if web_url_raw:
+        web_url = web_url_raw.rstrip("/")
+        if web_port_raw:
+            return web_url, int(web_port_raw)
+        parsed = urlparse(web_url)
+        return web_url, parsed.port or (443 if parsed.scheme == "https" else 80)
+    port = int(web_port_raw) if web_port_raw else 8088
+    return f"http://localhost:{port}", port
+
+
+WEB_URL, WEB_PORT = resolve_web_url_and_port(
+    os.environ.get("WEB_URL", ""), os.environ.get("WEB_PORT", "")
+)
 
 # ── Telemetry (FEAT-023) ──
 # An operator override, in both directions. An unset value means "no override",
