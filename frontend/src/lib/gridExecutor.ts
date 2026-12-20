@@ -54,7 +54,7 @@ export const GRID_DEFAULTS: GridState = {
   connector: "binance_perpetual",
   pair: "BTC-USDT",
   interval: "5m",
-  lookbackSeconds: 3 * 86400,
+  lookbackSeconds: 86400,
   side: 1,
   start_price: 0,
   end_price: 0,
@@ -83,7 +83,7 @@ export { GRID_STORAGE_KEY, LAST_MARKET_KEY };
 
 /** Fields persisted across sessions (no prices — those are per-trade). */
 export const GRID_PERSISTED_FIELDS: (keyof GridState)[] = [
-  "connector", "pair", "interval", "lookbackSeconds", "side",
+  "connector", "pair", "interval", "side",
   "total_amount_quote", "min_order_amount_quote", "min_spread_between_orders",
   "max_open_orders", "max_orders_per_batch", "order_frequency", "leverage",
   "take_profit", "open_order_type", "take_profit_order_type",
