@@ -242,6 +242,11 @@ describe("the library's folders", () => {
     expect($$("[data-testid=routine-row]").map((r) => r.textContent)).toEqual([expect.stringContaining("scan and trade")]);
   });
 
+  it("keeps the scope to three bubbles: no bubble per agent", async () => {
+    await show();
+    expect($$("[data-scope]").map((b) => b.dataset.scope)).toEqual(["all", "condor", "agent"]);
+  });
+
   it("marks a folder Live when one of its routines is going", async () => {
     await show([run("loop", "scanner/scan_and_trade", { status: "running" })]);
     expect(folder("scanner").textContent).toContain("Live");

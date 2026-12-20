@@ -300,7 +300,8 @@ describe("ReportBrowser header, for an agent-owned routine", () => {
     // Expanded, the bubbles beside the list are the scope control; the
     // header's select is what the collapsed rail falls back to.
     expect(scopeSelect()).toBeNull();
-    expect(scopeBubble()).toBe("brigado");
+    // Three bubbles only: an agent's own scope lights "Agents".
+    expect(scopeBubble()).toBe("agent");
     expect(agentBadge()).toBeNull();
   });
 
