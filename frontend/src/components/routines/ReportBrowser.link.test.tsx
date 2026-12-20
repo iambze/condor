@@ -171,6 +171,9 @@ describe("a ?routine= link on a mounted /routines page", () => {
 
   it("leaves the reader's own pick alone while the link is unchanged", async () => {
     await show("alpha_check");
+    // The routines sit in folders, closed until the reader opens one.
+    const folder = container.querySelector("[data-testid=routine-group] > button") as HTMLButtonElement;
+    await act(async () => folder.click());
     const beta = [...container.querySelectorAll("button")].find((b) =>
       b.textContent?.toLowerCase().includes("beta"),
     )!;
