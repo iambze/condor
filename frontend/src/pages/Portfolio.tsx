@@ -1,9 +1,11 @@
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
+  History,
   Wallet,
   BarChart3,
   Layers,
@@ -11,13 +13,14 @@ import {
   ArrowUpRight,
   ArrowDownRight,
 } from "lucide-react";
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { ChartState } from "@/components/charts/ChartState";
 import { NoServerCard } from "@/components/NoServerCard";
 import { OrdersTab } from "@/components/portfolio/OrdersTab";
 import { PositionsTab } from "@/components/portfolio/PositionsTab";
+import { ClosedTradesTab } from "@/components/trade/ClosedTradesTab";
 import { useLpPositions } from "@/hooks/useLpPositions";
 import { useRates } from "@/hooks/useRates";
 import { useServer } from "@/hooks/useServer";
@@ -28,12 +31,13 @@ import {
   type BalanceItem,
   type ConnectorBalance,
   type ExecutorPeriodSummary,
+  type HyperliquidClosedTrade,
   type PortfolioHistoryPoint,
   type PortfolioHistoryResponse,
 } from "@/lib/api";
 import { formatCurrency, formatCurrencyPnl, formatCurrencyVolume, isExecutorActive } from "@/lib/formatters";
 import { ACTIVE_ORDERS_REFETCH_MS } from "@/lib/activeOrders";
-import { shiftHistoryEnd } from "@/lib/historyScroll";
+import { closedTotals, closedTradesQuery } from "@/lib/closedTrades";
 import { agentsQuery, EXECUTORS_REFETCH_MS, executorsQuery } from "@/lib/queryClient";
 import { getThemeColors } from "@/lib/theme-colors";
 
@@ -75,29 +79,45 @@ function getChartColors() {
 
 // ── KPI helpers ──
 
-const TIME_PERIODS = ["6H", "12H", "1D", "1W", "1M", "3M", "1Y"] as const;
+/** The API's range keys (URL `period` too); the labels are what the menu shows. */
+const TIME_PERIODS = ["12H", "1D", "1W", "1M", "6M", "1Y"] as const;
 type TimePeriod = (typeof TIME_PERIODS)[number];
 const DEFAULT_PERIOD: TimePeriod = "1W";
-/** The API keys a day "1D"; the selector reads it as the 24h it is. */
+const PERIOD_LABELS: Record<TimePeriod, string> = {
+  "12H": "12h",
+  "1D": "24h",
+  "1W": "7D",
+  "1M": "30D",
+  "6M": "6M",
+  "1Y": "1Y",
+};
 function periodLabel(p: string): string {
-  return p === "1D" ? "24H" : p;
+  return PERIOD_LABELS[p as TimePeriod] ?? p;
 }
 function isTimePeriod(p: string | null): p is TimePeriod {
   return !!p && (TIME_PERIODS as readonly string[]).includes(p);
 }
 /** Windows short enough that the chart's axis reads in hours. */
-const INTRADAY_PERIODS: readonly string[] = ["6H", "12H", "1D"];
+const INTRADAY_PERIODS: readonly string[] = ["12H", "1D"];
 
 /** Window length of each period, in seconds (mirrors PORTFOLIO_HISTORY_RANGES). */
 const PERIOD_SECONDS: Record<string, number> = {
-  "6H": 21600,
   "12H": 43200,
   "1D": 86400,
   "1W": 604800,
   "1M": 2592000,
-  "3M": 7776000,
+  "6M": 15552000,
   "1Y": 31536000,
 };
+
+/** The Trades tile reads a year of closed trades and keeps the period's. */
+const CLOSED_TRADES_DAYS = 365;
+
+/** Closed trades whose close falls inside the last `period`. */
+function tradesInPeriod(trades: HyperliquidClosedTrade[], period: string, nowMs = Date.now()) {
+  const since = nowMs - (PERIOD_SECONDS[period] ?? 604800) * 1000;
+  return trades.filter((t) => t.time >= since);
+}
 
 /** Warmed on page load; the others are fetched when picked. */
 const PREFETCH_PERIODS = ["1D", "1W", "1M"] as const;
@@ -144,6 +164,7 @@ function KpiCell({
   pnlTitle,
   details,
   currencySymbol,
+  className = "",
 }: {
   label: string;
   mainValue: string | number;
@@ -152,9 +173,10 @@ function KpiCell({
   pnlTitle?: string;
   details: string;
   currencySymbol?: string;
+  className?: string;
 }) {
   return (
-    <div className="flex-1 bg-[var(--color-surface)] px-4 py-3 min-w-0 sm:px-5">
+    <div className={`flex-1 bg-[var(--color-surface)] px-4 py-3 min-w-0 sm:px-5 ${className}`}>
       <span className="text-[11px] uppercase tracking-wider font-medium text-[var(--color-text-muted)]">{label}</span>
       {/* Wraps instead of overflowing: in a narrow cell the PnL drops below the
           value rather than bleeding into the neighbouring KPI cell. */}
@@ -192,7 +214,9 @@ function DashboardStrip({
   agents,
   agentsState,
   period,
-  onPeriodChange,
+  closedTrades,
+  closedTradesAddress,
+  closedTradesState,
   convertFromUsd,
   currencySymbol,
 }: {
@@ -216,10 +240,16 @@ function DashboardStrip({
   agents: AgentSummary[];
   agentsState: TileState;
   period: string;
-  onPeriodChange: (p: string) => void;
+  /** Closed Hyperliquid trades already cut to the period. */
+  closedTrades: HyperliquidClosedTrade[];
+  /** Empty when no wallet is set: there is then nothing to read trades from. */
+  closedTradesAddress: string;
+  closedTradesState: TileState;
   convertFromUsd: (val: number) => number;
   currencySymbol: string;
 }) {
+  const trades = closedTotals(closedTrades);
+  const tradesReady = closedTradesState === "ok" && !!closedTradesAddress;
   const activeAgents = agents.filter((a) => a.status === "running" || a.status === "active");
   const agentPnl = agents.reduce((s, a) => s + (a.latest_session_pnl ?? 0), 0);
   const agentSessions = agents.reduce((s, a) => s + (a.session_count ?? 0), 0);
@@ -278,27 +308,27 @@ function DashboardStrip({
           currencySymbol={currencySymbol}
         />
 
-        {/* ── Period ──
-            Keys and Servers used to sit under it: setup links in the middle of
-            the numbers, and the top bar now says which server (and whether
-            its Gateway is up). Both live in Settings. */}
-        <div className="col-span-2 flex flex-col justify-center gap-1 bg-[var(--color-surface)] px-2.5 py-2 shrink-0 sm:w-auto">
-          <div className="flex gap-0.5 rounded-md border border-[var(--color-border)] p-0.5 bg-[var(--color-bg)] w-full justify-center">
-            {TIME_PERIODS.map((p) => (
-              <button
-                key={p}
-                onClick={() => onPeriodChange(p)}
-                className={`px-1.5 py-1 text-[10px] rounded font-medium transition-colors flex-1 ${
-                  period === p
-                    ? "bg-[var(--color-accent)] text-white shadow-sm"
-                    : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-                }`}
-              >
-                {periodLabel(p)}
-              </button>
-            ))}
-          </div>
-        </div>
+        {/* ── Trades ──
+            Where the period selector stood: the chart's menu picks the period
+            now, and the closed trades over it are what the strip lacked. */}
+        <KpiCell
+          // The fifth tile takes the whole last row of the phone's 2×2 grid.
+          className="col-span-2 sm:col-span-1"
+          label="Trades"
+          mainValue={tradesReady ? trades.count : "—"}
+          pnl={tradesReady && trades.count > 0 ? convertFromUsd(trades.net) : undefined}
+          pnlTitle={`Net realized PnL of the trades closed over ${periodLabel(period)}, fees included`}
+          details={
+            tradesReady
+              ? trades.count > 0
+                ? `${Math.round(trades.winRate * 100)}% win · fees ${formatCurrency(convertFromUsd(trades.fees), currencySymbol)} · ${periodLabel(period)}`
+                : `None closed in ${periodLabel(period)}`
+              : closedTradesState === "ok"
+                ? "Set the wallet in Closed trades"
+                : tileGap(closedTradesState, "trades")
+          }
+          currencySymbol={currencySymbol}
+        />
       </div>
     </div>
   );
@@ -377,6 +407,80 @@ function AllocationBar({ pct }: { pct: number }) {
 
 // ── Table Rows ──
 
+type BalanceSortKey = "token" | "amount" | "price" | "value";
+type BalanceSort = { key: BalanceSortKey; dir: "asc" | "desc" };
+const DEFAULT_BALANCE_SORT: BalanceSort = { key: "value", dir: "desc" };
+
+const balancePrice = (b: BalanceItem) => (b.total > 0 ? b.usd_value / b.total : 0);
+
+/** A connector's tokens in the table's order. */
+function sortBalances(balances: BalanceItem[], sort: BalanceSort): BalanceItem[] {
+  const sign = sort.dir === "asc" ? 1 : -1;
+  const by: Record<BalanceSortKey, (a: BalanceItem, b: BalanceItem) => number> = {
+    token: (a, b) => a.token.localeCompare(b.token),
+    amount: (a, b) => a.total - b.total,
+    price: (a, b) => balancePrice(a) - balancePrice(b),
+    value: (a, b) => a.usd_value - b.usd_value,
+  };
+  return [...balances].sort((a, b) => sign * by[sort.key](a, b));
+}
+
+/**
+ * The connectors in the table's order. They have a value and a name but no
+ * amount or price, so those two sorts keep the connectors by value and only
+ * reorder the tokens inside each.
+ */
+function sortConnectors(connectors: ConnectorBalance[], sort: BalanceSort): ConnectorBalance[] {
+  if (sort.key === "token") {
+    const sign = sort.dir === "asc" ? 1 : -1;
+    return [...connectors].sort((a, b) => sign * a.connector.localeCompare(b.connector));
+  }
+  const sign = sort.key === "value" && sort.dir === "asc" ? 1 : -1;
+  return [...connectors].sort((a, b) => sign * (a.total_usd - b.total_usd));
+}
+
+function SortHeader({
+  label,
+  sortKey,
+  sort,
+  onSort,
+  align = "right",
+}: {
+  label: string;
+  sortKey: BalanceSortKey;
+  sort: BalanceSort;
+  onSort: (s: BalanceSort) => void;
+  align?: "left" | "right";
+}) {
+  const active = sort.key === sortKey;
+  const Arrow = sort.dir === "asc" ? ArrowUp : ArrowDown;
+  return (
+    <th
+      aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
+      className={`px-4 py-3 ${align === "left" ? "text-left" : "text-right"} text-xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]`}
+    >
+      <button
+        type="button"
+        data-sort={sortKey}
+        // A new column starts on its natural order: names A→Z, numbers high→low.
+        onClick={() =>
+          onSort(
+            active
+              ? { key: sortKey, dir: sort.dir === "asc" ? "desc" : "asc" }
+              : { key: sortKey, dir: sortKey === "token" ? "asc" : "desc" },
+          )
+        }
+        className={`inline-flex items-center gap-1 uppercase tracking-wider hover:text-[var(--color-text)] ${
+          active ? "text-[var(--color-text)]" : ""
+        }`}
+      >
+        {label}
+        {active && <Arrow className="h-3 w-3" />}
+      </button>
+    </th>
+  );
+}
+
 function TokenRow({
   b,
   totalPortfolio,
@@ -388,7 +492,7 @@ function TokenRow({
   convertFromUsd: (val: number) => number;
   currencySymbol: string;
 }) {
-  const price = b.total > 0 ? b.usd_value / b.total : 0;
+  const price = balancePrice(b);
   const pct = totalPortfolio > 0 ? (b.usd_value / totalPortfolio) * 100 : 0;
 
   return (
@@ -412,11 +516,13 @@ function TokenRow({
 
 function ConnectorRow({
   connector,
+  sort,
   totalPortfolio,
   convertFromUsd,
   currencySymbol,
 }: {
   connector: ConnectorBalance;
+  sort: BalanceSort;
   totalPortfolio: number;
   convertFromUsd: (val: number) => number;
   currencySymbol: string;
@@ -467,7 +573,7 @@ function ConnectorRow({
         </tr>
       )}
       {expanded &&
-        connector.balances.map((b) => (
+        sortBalances(connector.balances, sort).map((b) => (
           <TokenRow key={b.token} b={b} totalPortfolio={totalPortfolio} convertFromUsd={convertFromUsd} currencySymbol={currencySymbol} />
         ))}
     </>
@@ -481,15 +587,8 @@ function formatAxisTime(ts: number, range: string) {
   if (INTRADAY_PERIODS.includes(range))
     return d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
   if (range === "1W") return d.toLocaleDateString("en-US", { weekday: "short" });
-  if (range === "1Y") return d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
+  if (range === "6M" || range === "1Y") return d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
-
-function formatWindowEdge(ts: number, range: string) {
-  const d = new Date(ts * 1000);
-  if (INTRADAY_PERIODS.includes(range) || range === "1W")
-    return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "2-digit" });
 }
 
 function formatTooltipDate(ts: number, range: string) {
@@ -499,29 +598,109 @@ function formatTooltipDate(ts: number, range: string) {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
-function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: { server: string; range: string; convertFromUsd: (val: number) => number; currencySymbol: string }) {
+/**
+ * Hyperliquid-style step path: the value holds flat until the next snapshot,
+ * then moves. A balance changes in steps (a fill, a deposit), so a sloped line
+ * between two snapshots drew a drift that never happened.
+ */
+function stepPath(pts: { x: number; y: number }[]): string {
+  if (pts.length === 0) return "";
+  let d = `M ${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)}`;
+  for (let i = 1; i < pts.length; i++) {
+    d += ` H ${pts[i].x.toFixed(2)} V ${pts[i].y.toFixed(2)}`;
+  }
+  return d;
+}
+
+/** The same steps walked backwards, to close a stacked band along its lower edge. */
+function stepPathBack(pts: { x: number; y: number }[]): string {
+  if (pts.length === 0) return "";
+  const last = pts.length - 1;
+  let d = ` L ${pts[last].x.toFixed(2)} ${pts[last].y.toFixed(2)}`;
+  for (let i = last - 1; i >= 0; i--) {
+    d += ` V ${pts[i].y.toFixed(2)} H ${pts[i].x.toFixed(2)}`;
+  }
+  return d;
+}
+
+/** The chart's period menu: a small dropdown, as on Hyperliquid's account chart. */
+function PeriodMenu({ period, onChange }: { period: string; onChange: (p: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+
+  return (
+    <div ref={ref} className="relative" data-period-menu>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label="Chart period"
+        className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]"
+      >
+        {periodLabel(period)}
+        <ChevronDown className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <div
+          role="listbox"
+          aria-label="Chart period"
+          className="absolute right-0 z-20 mt-1 min-w-[4.5rem] rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] py-1 shadow-lg"
+        >
+          {TIME_PERIODS.map((p) => (
+            <button
+              key={p}
+              type="button"
+              role="option"
+              aria-selected={p === period}
+              onClick={() => {
+                onChange(p);
+                setOpen(false);
+              }}
+              className={`block w-full px-3 py-1 text-left text-[11px] transition-colors hover:bg-[var(--color-surface-hover)] ${
+                p === period ? "text-[var(--color-accent)] font-medium" : "text-[var(--color-text-muted)]"
+              }`}
+            >
+              {periodLabel(p)}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PortfolioEvolution({
+  server,
+  range,
+  onRangeChange,
+  convertFromUsd,
+  currencySymbol,
+}: {
+  server: string;
+  range: string;
+  onRangeChange: (p: string) => void;
+  convertFromUsd: (val: number) => number;
+  currencySymbol: string;
+}) {
   // What the reader asked for. What is *drawn* stacked is `stacked`, below:
   // the breakdown is its own request, and until it lands the total is drawn.
   const [wantStacked, setStacked] = useState(false);
   const [hover, setHover] = useState<{ x: number; point: PortfolioHistoryPoint } | null>(null);
   const queryClient = useQueryClient();
-
-  // Scrolling back in time. Remembered with the range it was set for, so
-  // switching period starts again from the live window.
-  const [scroll, setScroll] = useState<{ range: string; end: number } | null>(null);
-  const end = scroll?.range === range ? scroll.end : null;
-  const windowSeconds = PERIOD_SECONDS[range] ?? 86400;
-  const scrollBy = useCallback(
-    (deltaSeconds: number) => {
-      const next = shiftHistoryEnd(end, deltaSeconds, Date.now() / 1000);
-      setScroll(next === null ? null : { range, end: next });
-      setHover(null);
-    },
-    [end, range],
-  );
-  // Drag-to-pan: the drawn series follows the pointer and the new window is
-  // fetched on release.
-  const [drag, setDrag] = useState<{ startX: number; dx: number } | null>(null);
 
   useEffect(() => {
     if (!server) return;
@@ -534,14 +713,12 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
     });
   }, [server, queryClient]);
 
-  // The live window keeps the key the prefetch warms. A scrolled-back window
-  // is history that no longer changes: no polling, and the previous window
-  // stays drawn while the next one loads instead of flashing "Loading...".
+  // Always the window ending now, Hyperliquid-style: no scrolling back.
   const { data, isLoading, isError: historyFailed, refetch } = useQuery({
-    queryKey: end === null ? ["portfolio-history", server, range] : ["portfolio-history", server, range, end],
-    queryFn: () => api.getPortfolioHistory(server, range, false, end),
+    queryKey: ["portfolio-history", server, range],
+    queryFn: () => api.getPortfolioHistory(server, range),
     enabled: !!server,
-    refetchInterval: end === null ? 60000 : false,
+    refetchInterval: 60000,
     placeholderData: (prev, prevQuery) =>
       prevQuery && prevQuery.queryKey[1] === server && prevQuery.queryKey[2] === range ? prev : undefined,
   });
@@ -551,10 +728,10 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
     isError: breakdownRejected,
     refetch: refetchBreakdown,
   } = useQuery({
-    queryKey: ["portfolio-history-breakdown", server, range, end],
-    queryFn: () => api.getPortfolioHistory(server, range, true, end),
+    queryKey: ["portfolio-history-breakdown", server, range],
+    queryFn: () => api.getPortfolioHistory(server, range, true),
     enabled: !!server && wantStacked,
-    refetchInterval: end === null ? 60000 : false,
+    refetchInterval: 60000,
     placeholderData: (prev, prevQuery) =>
       prevQuery && prevQuery.queryKey[1] === server && prevQuery.queryKey[2] === range ? prev : undefined,
   });
@@ -620,7 +797,7 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
           for (let j = 0; j <= ti; j++) {
             cumUpper += p.tokens?.[tokenOrder[j]] ?? 0;
           }
-          return { x: toX(p.timestamp).toFixed(2), y: toY(cumUpper).toFixed(2) };
+          return { x: toX(p.timestamp), y: toY(cumUpper) };
         });
 
         // Lower line (cumulative up to but NOT including this token)
@@ -629,12 +806,10 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
           for (let j = 0; j < ti; j++) {
             cumLower += p.tokens?.[tokenOrder[j]] ?? 0;
           }
-          return { x: toX(p.timestamp).toFixed(2), y: toY(cumLower).toFixed(2) };
+          return { x: toX(p.timestamp), y: toY(cumLower) };
         });
 
-        const upperPath = upperPoints.map((pt, i) => `${i === 0 ? "M" : "L"} ${pt.x} ${pt.y}`).join(" ");
-        const lowerPath = [...lowerPoints].reverse().map((pt, i) => `${i === 0 ? "L" : "L"} ${pt.x} ${pt.y}`).join(" ");
-        const areaPath = `${upperPath} ${lowerPath} Z`;
+        const areaPath = `${stepPath(upperPoints)}${stepPathBack(lowerPoints)} Z`;
 
         stackedAreaPaths.push({ token, path: areaPath });
       }
@@ -643,7 +818,7 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
     // Build line path (normal mode)
     const linePath =
       !stacked && points.length > 1
-        ? points.map((p, i) => `${i === 0 ? "M" : "L"} ${toX(p.timestamp).toFixed(2)} ${toY(p.total_usd).toFixed(2)}`).join(" ")
+        ? stepPath(points.map((p) => ({ x: toX(p.timestamp), y: toY(p.total_usd) })))
         : "";
 
     const areaPath =
@@ -671,41 +846,20 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
     const rect = e.currentTarget.getBoundingClientRect();
     return ((e.clientX - rect.left) / rect.width) * W;
   };
-  const handleMouseDown = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (e.button !== 0 || points.length === 0) return;
-    e.preventDefault();
-    setDrag({ startX: svgX(e), dx: 0 });
-    setHover(null);
-  };
-  const endDrag = () => {
-    if (!drag) return;
-    setDrag(null);
-    // A click (or a twitch) is not a scroll.
-    if (Math.abs(drag.dx) < 4) return;
-    // Dragging right pulls older data into view: the window moves back.
-    scrollBy(-(drag.dx / plotW) * windowSeconds);
-  };
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
     if (points.length === 0) return;
-    if (drag) {
-      const dx = svgX(e) - drag.startX;
-      // Never past now: the live window cannot be dragged into the future.
-      setDrag({ ...drag, dx: end === null ? Math.max(0, dx) : dx });
-      return;
-    }
     const mouseX = svgX(e);
     const ts = minTs + ((mouseX - PAD.left) / plotW) * tsRange;
 
-    let closest = points[0];
-    let closestDist = Math.abs(points[0].timestamp - ts);
+    // On a step line the value under the pointer is the last snapshot at or
+    // before it: the crosshair follows the pointer, the dot sits on the step.
+    let current = points[0];
     for (const p of points) {
-      const dist = Math.abs(p.timestamp - ts);
-      if (dist < closestDist) {
-        closest = p;
-        closestDist = dist;
-      }
+      if (p.timestamp <= ts) current = p;
+      else break;
     }
-    setHover({ x: toX(closest.timestamp), point: closest });
+    const x = Math.min(Math.max(mouseX, PAD.left), PAD.left + plotW);
+    setHover({ x, point: current });
   };
 
   // Tooltip dimensions for stacked mode
@@ -716,51 +870,11 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
   const tooltipH = stacked && hoverTokenEntries.length > 0 ? 28 + hoverTokenEntries.length * 16 : 40;
   const tooltipW = stacked && hoverTokenEntries.length > 0 ? 150 : 108;
 
-  // The first snapshot sits well after the window opens: there is nothing
-  // older to scroll back to (the history starts there, or this window is empty).
-  const windowStart = (end ?? Date.now() / 1000) - windowSeconds;
-  const atHistoryStart =
-    !isLoading && (rawPoints.length === 0 || rawPoints[0].timestamp - windowStart > windowSeconds * 0.1);
-  const navBtn =
-    "p-1 rounded transition-colors text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-30 disabled:hover:text-[var(--color-text-muted)] disabled:cursor-not-allowed";
-
   return (
     <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4 h-full">
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-sm font-medium text-[var(--color-text-muted)]">Portfolio Evolution</h3>
         <div className="flex items-center gap-2">
-        <div data-history-scroll className="flex items-center gap-0.5 rounded border border-[var(--color-border)] p-0.5">
-          <button
-            onClick={() => scrollBy(-windowSeconds / 2)}
-            disabled={atHistoryStart}
-            className={navBtn}
-            title="Earlier"
-            aria-label="Scroll back in time"
-          >
-            <ChevronLeft className="h-3.5 w-3.5" />
-          </button>
-          <button
-            onClick={() => { setScroll(null); setHover(null); }}
-            disabled={end === null}
-            className={`px-1.5 py-0.5 rounded text-[11px] font-medium transition-colors ${
-              end === null
-                ? "bg-[var(--color-accent)] text-white cursor-default"
-                : "text-[var(--color-accent)] hover:bg-[var(--color-accent)]/10"
-            }`}
-            title={end === null ? "Showing the live window" : "Back to the live window"}
-          >
-            Live
-          </button>
-          <button
-            onClick={() => scrollBy(windowSeconds / 2)}
-            disabled={end === null}
-            className={navBtn}
-            title="Later"
-            aria-label="Scroll forward in time"
-          >
-            <ChevronRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
         <div className="flex gap-0.5 rounded border border-[var(--color-border)] p-0.5">
           <button
             onClick={() => setStacked(false)}
@@ -777,6 +891,7 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
             <Layers className="h-3.5 w-3.5" />
           </button>
         </div>
+        <PeriodMenu period={range} onChange={(p) => { onRangeChange(p); setHover(null); }} />
         </div>
       </div>
 
@@ -794,7 +909,7 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
         />
       ) : points.length === 0 ? (
         <div className="flex items-center justify-center h-[250px] text-[var(--color-text-muted)] text-sm">
-          {end !== null ? "No history in this window" : "No history data available"}
+          No history data available
         </div>
       ) : (
         <>
@@ -815,11 +930,9 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
           <svg
             viewBox={`0 0 ${W} ${H}`}
             width="100%"
-            className={`overflow-visible select-none ${drag ? "cursor-grabbing" : "cursor-grab"}`}
-            onMouseDown={handleMouseDown}
+            className="overflow-visible select-none cursor-crosshair"
             onMouseMove={handleMouseMove}
-            onMouseUp={endDrag}
-            onMouseLeave={() => { setHover(null); endDrag(); }}
+            onMouseLeave={() => setHover(null)}
           >
             <defs>
               <clipPath id="portfolioPlotClip">
@@ -870,7 +983,6 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
             ))}
 
             <g clipPath="url(#portfolioPlotClip)">
-            <g transform={drag ? `translate(${drag.dx}, 0)` : undefined}>
             {stacked ? (
               <>
                 {/* Stacked area fills (render bottom-to-top, so reverse for correct layering) */}
@@ -886,7 +998,6 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
                 <path d={linePath} fill="none" stroke="var(--color-accent)" strokeWidth="2" />
               </>
             )}
-            </g>
             </g>
 
             {/* Hover elements */}
@@ -973,22 +1084,15 @@ function PortfolioEvolution({ server, range, convertFromUsd, currencySymbol }: {
         </>
       )}
 
-      {end !== null && (
-        <div
-          data-history-window
-          className="mt-1 text-center text-[11px] tabular-nums text-[var(--color-text-muted)]"
-        >
-          {formatWindowEdge(end - windowSeconds, range)} → {formatWindowEdge(end, range)}
-        </div>
-      )}
     </div>
   );
 }
 
 // ── Main Portfolio Page ──
 
-/** Assets is what you hold; Positions is what you are in; Orders is what is resting. */
-type PortfolioTab = "assets" | "positions" | "orders";
+/** Assets is what you hold; Positions is what you are in; Orders is what is resting; Closed trades is what is done. */
+type PortfolioTab = "assets" | "positions" | "orders" | "closed";
+const PORTFOLIO_TABS: readonly string[] = ["positions", "orders", "closed"];
 
 export function Portfolio() {
   const { server } = useServer();
@@ -998,7 +1102,7 @@ export function Portfolio() {
   // for Assets over the default period, and a reload keeps what was picked.
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = searchParams.get("tab");
-  const tab: PortfolioTab = rawTab === "positions" || rawTab === "orders" ? rawTab : "assets";
+  const tab: PortfolioTab = rawTab && PORTFOLIO_TABS.includes(rawTab) ? (rawTab as PortfolioTab) : "assets";
   const rawPeriod = searchParams.get("period");
   const period: TimePeriod = isTimePeriod(rawPeriod) ? rawPeriod : DEFAULT_PERIOD;
   const setParam = (key: string, value: string | null) =>
@@ -1011,6 +1115,8 @@ export function Portfolio() {
       },
       { replace: true },
     );
+  // Session-local: the table opens on the biggest holdings first.
+  const [balanceSort, setBalanceSort] = useState<BalanceSort>(DEFAULT_BALANCE_SORT);
   const setTab = (next: PortfolioTab) => setParam("tab", next === "assets" ? null : next);
   const setPeriod = (next: string) =>
     setParam("period", next === DEFAULT_PERIOD || !isTimePeriod(next) ? null : next);
@@ -1080,6 +1186,19 @@ export function Portfolio() {
 
   const agentsListQuery = useQuery(agentsQuery());
   const agents = agentsListQuery.data;
+
+  // A year of closed Hyperliquid trades, read once for the Trades tile and
+  // the Closed trades tab alike (same query key), cut to the period here.
+  const closedTradesQ = useQuery({
+    ...closedTradesQuery(server ?? "", CLOSED_TRADES_DAYS),
+    enabled: !!server,
+    refetchInterval: 60_000,
+  });
+  const closedTradesAll = closedTradesQ.data?.trades;
+  const closedInPeriod = useMemo(
+    () => tradesInPeriod(closedTradesAll ?? [], period),
+    [closedTradesAll, period],
+  );
 
   const { data: periodHistory } = useQuery({
     queryKey: ["portfolio-history", server, period],
@@ -1270,7 +1389,9 @@ export function Portfolio() {
         agents={agents ?? []}
         agentsState={tileState(agentsListQuery)}
         period={period}
-        onPeriodChange={setPeriod}
+        closedTrades={closedInPeriod}
+        closedTradesAddress={closedTradesQ.data?.address ?? ""}
+        closedTradesState={tileState(closedTradesQ)}
         convertFromUsd={convertFromUsd}
         currencySymbol={currencySymbol}
       />
@@ -1278,7 +1399,7 @@ export function Portfolio() {
       {/* Portfolio Evolution + Top Holdings side by side */}
       <div className="flex flex-col lg:flex-row gap-4">
         <div className={connectors.length > 0 && topTokens.length > 0 ? "lg:flex-[2] min-w-0" : "w-full"}>
-          <PortfolioEvolution server={server!} range={period} convertFromUsd={convertFromUsd} currencySymbol={currencySymbol} />
+          <PortfolioEvolution server={server!} range={period} onRangeChange={setPeriod} convertFromUsd={convertFromUsd} currencySymbol={currencySymbol} />
         </div>
         {connectors.length > 0 && topTokens.length > 0 && (
           <div className="lg:flex-1 min-w-0">
@@ -1305,6 +1426,12 @@ export function Portfolio() {
             label: "Orders",
             icon: ListOrdered,
             count: isLoadingOrders ? null : openOrders.length,
+          },
+          {
+            key: "closed" as const,
+            label: "Closed trades",
+            icon: History,
+            count: closedTradesQ.data?.address ? closedTradesQ.data.trades.length : null,
           },
         ]).map(({ key, label, icon: Icon, count }) => (
           <button
@@ -1340,26 +1467,18 @@ export function Portfolio() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface)]">
-                  <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
-                    Token
-                  </th>
-                  <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
-                    Amount
-                  </th>
-                  <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
-                    Price
-                  </th>
-                  <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
-                    Value
-                  </th>
+                  <SortHeader label="Token" sortKey="token" sort={balanceSort} onSort={setBalanceSort} align="left" />
+                  <SortHeader label="Amount" sortKey="amount" sort={balanceSort} onSort={setBalanceSort} />
+                  <SortHeader label="Price" sortKey="price" sort={balanceSort} onSort={setBalanceSort} />
+                  <SortHeader label="Value" sortKey="value" sort={balanceSort} onSort={setBalanceSort} />
                   <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
                     Allocation
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {connectors.map((c) => (
-                  <ConnectorRow key={c.connector} connector={c} totalPortfolio={totalUsd} convertFromUsd={convertFromUsd} currencySymbol={currencySymbol} />
+                {sortConnectors(connectors, balanceSort).map((c) => (
+                  <ConnectorRow key={c.connector} connector={c} sort={balanceSort} totalPortfolio={totalUsd} convertFromUsd={convertFromUsd} currencySymbol={currencySymbol} />
                 ))}
               </tbody>
             </table>
@@ -1381,6 +1500,18 @@ export function Portfolio() {
 
       <div style={{ display: tab === "orders" ? undefined : "none" }}>
         <OrdersTab orders={openOrders} isLoading={isLoadingOrders} error={ordersData?.error} />
+      </div>
+
+      <div style={{ display: tab === "closed" ? undefined : "none" }}>
+        <div className="overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]">
+          <ClosedTradesTab
+            server={server!}
+            pair=""
+            connector=""
+            active={tab === "closed"}
+            days={CLOSED_TRADES_DAYS}
+          />
+        </div>
       </div>
     </div>
   );
