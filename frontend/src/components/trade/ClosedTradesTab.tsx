@@ -9,6 +9,8 @@ import { formatPriceSig, pnlColor } from "@/lib/formatters";
 
 const REFETCH_MS = 60_000;
 const PERP_CONNECTOR = "hyperliquid_perpetual";
+/** Rows shown at first and added by each "Show more". Display only: the data read is unchanged. */
+export const CLOSED_TRADES_PAGE = 50;
 
 function fmtUsd(v: number): string {
   const sign = v < 0 ? "-" : v > 0 ? "+" : "";
@@ -32,11 +34,16 @@ interface Props {
   active: boolean;
   /** How far back to read. The Portfolio reads a year, for its period tile. */
   days?: number;
+  /** Keep only trades closed at or after this time (ms). The Portfolio passes its period's start. */
+  sinceMs?: number;
+  /** How the window reads in the header and the empty state ("7D"); defaults to "{days} days". */
+  windowLabel?: string;
 }
 
-export function ClosedTradesTab({ server, pair, connector, active, days = 90 }: Props) {
+export function ClosedTradesTab({ server, pair, connector, active, days = 90, sinceMs, windowLabel }: Props) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState("");
+  const [shown, setShown] = useState(CLOSED_TRADES_PAGE);
   const { data, isLoading, error } = useQuery({
     ...closedTradesQuery(server, days),
     enabled: !!server && active,
@@ -92,9 +99,14 @@ export function ClosedTradesTab({ server, pair, connector, active, days = 90 }: 
     );
   }
 
-  const trades = data.trades;
+  const trades = sinceMs === undefined ? data.trades : data.trades.filter((t) => t.time >= sinceMs);
+  const windowText = windowLabel ?? `${days} days`;
   if (trades.length === 0) {
-    return <p className="py-3 text-center text-[var(--color-text-muted)]">No closed trades in the last {days} days</p>;
+    return (
+      <p className="py-3 text-center text-[var(--color-text-muted)]">
+        No closed trades {windowLabel ? `in ${windowText}` : `in the last ${windowText}`}
+      </p>
+    );
   }
   const totals = closedTotals(trades);
 
@@ -104,7 +116,7 @@ export function ClosedTradesTab({ server, pair, connector, active, days = 90 }: 
         data-testid="closed-totals"
         className="flex gap-4 border-b border-[var(--color-border)] px-3 py-1 text-[10px] text-[var(--color-text-muted)]"
       >
-        <span>{totals.count} trades · {days} days</span>
+        <span>{totals.count} trades · {windowText}</span>
         <span>Win {Math.round(totals.winRate * 100)}%</span>
         <span>
           Net <span style={{ color: pnlColor(totals.net) }}>{fmtUsd(totals.net)}</span>
@@ -129,7 +141,7 @@ export function ClosedTradesTab({ server, pair, connector, active, days = 90 }: 
           </tr>
         </thead>
         <tbody>
-          {trades.map((t) => {
+          {trades.slice(0, shown).map((t) => {
             const onScreen = t.trading_pair === pair && connector === PERP_CONNECTOR;
             return (
               <tr
@@ -176,6 +188,16 @@ export function ClosedTradesTab({ server, pair, connector, active, days = 90 }: 
           })}
         </tbody>
       </table>
+      {trades.length > shown && (
+        <button
+          type="button"
+          data-testid="closed-show-more"
+          onClick={() => setShown((n) => n + CLOSED_TRADES_PAGE)}
+          className="w-full py-2 text-[11px] font-medium text-[var(--color-primary)] hover:bg-[var(--color-primary-fill)]/5"
+        >
+          Show more ({Math.min(CLOSED_TRADES_PAGE, trades.length - shown)} of {trades.length - shown} left)
+        </button>
+      )}
     </div>
   );
 }
