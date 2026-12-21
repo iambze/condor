@@ -251,7 +251,7 @@ describe("holds", () => {
 
     await act(async () => document.querySelector<HTMLElement>("[data-hold-row]")!.click());
 
-    expect(path).toBe("/trade?connector=binance_perpetual&pair=ETH-USDT");
+    expect(path).toBe("/trade?connector=binance_perpetual&pair=ETH-USDT&focus=position%3ALONG");
   });
 });
 

@@ -1,5 +1,6 @@
 import { useEffect, type MutableRefObject } from "react";
 import type { SetURLSearchParams } from "react-router-dom";
+import { parseFocus, type FocusSpec } from "@/lib/chartFocus";
 
 type MarketAction =
   | { type: "SET_CONNECTOR"; value: string }
@@ -12,12 +13,17 @@ type MarketAction =
  * another market on the Trade page (an Open orders row) changes the URL without
  * remounting the page, and a mount-only effect left the old market on screen.
  * The params are stripped once applied, so the re-run that follows is a no-op.
+ *
+ * A `?focus=` riding with them is handed to `onFocus` with the market it is
+ * for (`connector:pair`) and stripped as well; the page resolves it once that
+ * market's data is in.
  */
 export function useMarketFromUrl(
   searchParams: URLSearchParams,
   setSearchParams: SetURLSearchParams,
   dispatch: (action: MarketAction) => void,
   urlConnectorRef?: MutableRefObject<string | null>,
+  onFocus?: (market: string, spec: FocusSpec) => void,
 ) {
   useEffect(() => {
     const urlConnector = searchParams.get("connector");
@@ -33,6 +39,9 @@ export function useMarketFromUrl(
       dispatch({ type: "SET_PAIR", value: urlPair });
       rest.delete("pair");
     }
+    const focus = parseFocus(searchParams.get("focus"));
+    if (focus && urlConnector && urlPair) onFocus?.(`${urlConnector}:${urlPair}`, focus);
+    rest.delete("focus");
     setSearchParams(rest, { replace: true });
   }, [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
 }

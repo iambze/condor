@@ -114,7 +114,7 @@ function closeTypeLabel(closeType: string): string {
   return ct ? ct.replace(/_/g, " ") : "closed";
 }
 
-function isActiveStatus(status: string): boolean {
+export function isActiveStatus(status: string): boolean {
   const s = status?.toLowerCase() ?? "";
   return s === "running" || s === "active_position" || s === "active";
 }

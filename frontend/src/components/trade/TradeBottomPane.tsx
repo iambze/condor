@@ -23,6 +23,7 @@ import { formatTimeLimit, readTripleBarrier } from "@/lib/tripleBarrier";
 import { executorsQuery } from "@/lib/queryClient";
 import { ConfirmDialog } from "@/components/agent/ConfirmDialog";
 import { ClosedTradesTab } from "./ClosedTradesTab";
+import { focusParam, tradeHref, type FocusSpec } from "@/lib/chartFocus";
 import { closedTradesQuery, rangeLabel } from "@/lib/closedTrades";
 import { TRADE_BOTTOM_PANE_KEY } from "@/lib/sessionState";
 
@@ -43,6 +44,13 @@ interface TradeBottomPaneProps {
   quoteSymbol?: string;
   selectedExecutorId?: string | null;
   onExecutorSelect?: (executor: ExecutorInfo | null) => void;
+  /**
+   * A click on an Open orders or Positions row of this market. The page frames
+   * it on the chart -- through its executor when one placed it. Same spec again
+   * deselects. `selectedFocus` is the `focusParam` of the current one.
+   */
+  onFocusSelect?: (spec: FocusSpec) => void;
+  selectedFocus?: string | null;
   /**
    * Running executors and open positions on the *other* markets. Listed under
    * the market's own rows as links to their market, so a trade an agent opened
@@ -69,9 +77,9 @@ const CLOSED_TRADES_MIN_DAYS = 90;
 const CLOSED_TRADES_REFETCH_MS = 60_000;
 
 
-/** Link to a market's own Trade page. */
-function marketHref(connector: string, pair: string): string {
-  return `/trade?connector=${encodeURIComponent(connector)}&pair=${encodeURIComponent(pair)}`;
+/** Link to a market's own Trade page, framing `focus` there when given. */
+function marketHref(connector: string, pair: string, focus?: FocusSpec): string {
+  return tradeHref(connector, pair, focus);
 }
 
 const STRATEGY_LABELS: Record<string, string> = {
@@ -287,6 +295,8 @@ export function TradeBottomPane({
   quoteSymbol,
   selectedExecutorId,
   onExecutorSelect,
+  onFocusSelect,
+  selectedFocus,
   elsewhereExecutors = [],
   elsewherePositions = [],
   expanded: expandedProp,
@@ -706,7 +716,7 @@ export function TradeBottomPane({
                               ex.trading_pair
                             ) : (
                               <Link
-                                to={marketHref(ex.connector, ex.trading_pair)}
+                                to={marketHref(ex.connector, ex.trading_pair, { kind: "executor", id: ex.id })}
                                 onClick={(e) => e.stopPropagation()}
                                 className="text-[var(--color-primary)] hover:underline"
                               >
@@ -826,14 +836,24 @@ export function TradeBottomPane({
                       const isBuy = o.trade_type === "BUY";
                       const created = o.created_at ? Date.parse(o.created_at) / 1000 : 0;
                       const onScreen = o.trading_pair === pair && o.connector_name === connector;
+                      const spec: FocusSpec = { kind: "order", id: o.order_id };
+                      const isSelected = onScreen && selectedFocus === focusParam(spec);
                       return (
-                        <tr key={o.order_id} className="border-b border-[var(--color-border)]/40">
+                        <tr
+                          key={o.order_id}
+                          data-testid={onScreen ? "order-row" : "order-row-elsewhere"}
+                          onClick={() => onScreen && onFocusSelect?.(spec)}
+                          className={`border-b border-[var(--color-border)]/40 ${
+                            onScreen && onFocusSelect ? "cursor-pointer hover:bg-[var(--color-surface-hover)]/50" : ""
+                          } ${isSelected ? "bg-[var(--color-primary-fill)]/10" : ""}`}
+                          style={isSelected ? { boxShadow: "inset 3px 0 0 var(--color-primary)" } : undefined}
+                        >
                           <td className="px-3 py-1.5">
                             {onScreen ? (
                               <span className="text-[var(--color-text)]">{o.trading_pair}</span>
                             ) : (
                               <Link
-                                to={`/trade?connector=${encodeURIComponent(o.connector_name)}&pair=${encodeURIComponent(o.trading_pair)}`}
+                                to={marketHref(o.connector_name, o.trading_pair, spec)}
                                 className="text-[var(--color-primary)] hover:underline"
                               >
                                 {o.trading_pair}
@@ -872,11 +892,19 @@ export function TradeBottomPane({
                     const isFlat = side === "flat";
                     const posKey = `${pos.connector_name}:${pos.trading_pair}:${pos.position_side}`;
                     const isClearing = clearingPositions.has(posKey);
+                    const spec: FocusSpec | null = pos.position_side ? { kind: "position", side: pos.position_side } : null;
+                    const clickable = onScreen && !isFlat && !!spec && !!onFocusSelect;
+                    const isSelected = clickable && selectedFocus === focusParam(spec!);
                     return (
                       <div
                         key={`${pos.source}-${pos.connector_name}-${pos.trading_pair}-${pos.position_side}-${pos.controller_id}-${i}`}
                         data-testid={onScreen ? "position-row" : "position-row-elsewhere"}
-                        className="rounded border border-[var(--color-border)]/50 bg-[var(--color-bg)] px-2.5 py-1.5"
+                        onClick={() => clickable && onFocusSelect!(spec!)}
+                        className={`rounded border px-2.5 py-1.5 ${
+                          isSelected
+                            ? "border-[var(--color-primary)] bg-[var(--color-primary-fill)]/10"
+                            : "border-[var(--color-border)]/50 bg-[var(--color-bg)]"
+                        } ${clickable ? "cursor-pointer hover:bg-[var(--color-surface-hover)]/50" : ""}`}
                       >
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
@@ -893,7 +921,7 @@ export function TradeBottomPane({
                               <span className="text-[11px] text-[var(--color-text)]">{pos.trading_pair}</span>
                             ) : (
                               <Link
-                                to={marketHref(pos.connector_name, pos.trading_pair)}
+                                to={marketHref(pos.connector_name, pos.trading_pair, spec ?? undefined)}
                                 className="text-[11px] text-[var(--color-primary)] hover:underline"
                               >
                                 {pos.trading_pair}
@@ -930,7 +958,10 @@ export function TradeBottomPane({
                             </span>
                             {onScreen && (
                               <button
-                                onClick={() => handleClearPosition(pos)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleClearPosition(pos);
+                                }}
                                 disabled={isClearing}
                                 className="rounded p-0.5 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-red)]/20 hover:text-[var(--color-red)] disabled:opacity-50"
                                 title="Clear position"
