@@ -1,0 +1,8 @@
+[Unit]
+Description=Condor guarded host maintenance (reboot only when idle)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/condor-host-maintenance check

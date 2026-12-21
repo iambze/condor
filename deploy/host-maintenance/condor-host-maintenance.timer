@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Condor host maintenance window (04:00 UTC)
+
+[Timer]
+OnCalendar=*-*-* 04:00:00 UTC
+# A window missed while the machine was off is simply skipped.
+Persistent=false
+
+[Install]
+WantedBy=timers.target

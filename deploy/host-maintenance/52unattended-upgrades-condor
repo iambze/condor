@@ -1,0 +1,6 @@
+// Condor host: also auto-upgrade Tailscale. Docker stays manual on purpose —
+// an upgrade restarts dockerd and with it hummingbot-api, which reaps running
+// executors. condor-host-maintenance reports new Docker versions instead.
+Unattended-Upgrade::Origins-Pattern {
+        "origin=Tailscale,codename=${distro_codename}";
+};
