@@ -13,11 +13,12 @@ last one and nothing runs when nobody is looking.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from condor import host_status
+from condor import host_history, host_status
 from condor.web.auth import get_current_user, require_admin
 from condor.web.models import WebUser
 from config_manager import get_config_manager
@@ -38,6 +39,18 @@ async def get_summary(user: WebUser = Depends(get_current_user)):
     """The handful of numbers the top-bar indicator shows."""
     require_admin(user)
     return host_status.summary(await host_status.snapshot())
+
+
+@router.get("/history")
+async def get_history(
+    period: str = Query("1D"),
+    user: WebUser = Depends(get_current_user),
+):
+    """Recorded vitals over ``period`` (12H, 1D, 1W, 1M), bucketed for a chart."""
+    require_admin(user)
+    if period not in host_history.PERIODS:
+        raise HTTPException(status_code=400, detail=f"Unknown period '{period}'")
+    return await asyncio.to_thread(host_history.series, period)
 
 
 @router.get("/docker/{name}/logs")
