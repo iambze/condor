@@ -15,6 +15,7 @@ import type { HostSnapshot } from "@/lib/host-api";
 
 const getSnapshot = vi.fn();
 const dockerAction = vi.fn();
+const getHistory = vi.fn();
 
 vi.mock("@/lib/host-api", async (orig) => {
   const real = await orig<typeof import("@/lib/host-api")>();
@@ -23,6 +24,7 @@ vi.mock("@/lib/host-api", async (orig) => {
     hostApi: {
       ...real.hostApi,
       getSnapshot: () => getSnapshot(),
+      getHistory: (p: string) => getHistory(p),
       dockerAction: (n: string, a: string) => dockerAction(n, a),
       getLogs: vi.fn(async () => ({ name: "gateway", tail: 300, lines: [] })),
     },
@@ -92,12 +94,12 @@ const SNAP: HostSnapshot = {
 let root: Root;
 let host: HTMLDivElement;
 
-function mount() {
+function mount(url = "/host") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   act(() => {
     root.render(
       <QueryClientProvider client={qc}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[url]}>
           <Host />
         </MemoryRouter>
       </QueryClientProvider>,
@@ -119,6 +121,10 @@ beforeEach(() => {
   root = createRoot(host);
   getSnapshot.mockReset();
   dockerAction.mockReset();
+  getHistory.mockReset();
+  getHistory.mockResolvedValue({
+    period: "1D", bucket_sec: 300, window_sec: 86400, start: 0, end: 0, first_ts: null, points: [],
+  });
 });
 
 afterEach(() => {
@@ -195,4 +201,46 @@ it("says how to install the timer when it is absent", async () => {
   mount();
   await flush();
   expect(host.textContent).toContain("Maintenance timer not installed");
+});
+
+// ── Chart periods ──
+
+const periodButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Chart period"]');
+
+it("charts the last 24h of recorded history by default, with Portfolio's period menu", async () => {
+  getSnapshot.mockResolvedValue(SNAP);
+  mount();
+  await flush();
+  expect(getHistory).toHaveBeenCalledWith("1D");
+  expect(periodButton()?.textContent).toContain("24h");
+  act(() => periodButton()!.click());
+  const options = [...host.querySelectorAll('[role="option"]')].map((o) => o.textContent);
+  expect(options).toEqual(["Live", "12h", "24h", "7D", "30D"]);
+  expect(host.textContent).toContain("No history yet");
+});
+
+it("reads the period from the URL, and Live does not ask the server for history", async () => {
+  getSnapshot.mockResolvedValue(SNAP);
+  mount("/host?period=LIVE");
+  await flush();
+  expect(getHistory).not.toHaveBeenCalled();
+  expect(host.textContent).toContain("live, last 10 minutes");
+});
+
+it("asks for the period picked in the menu", async () => {
+  getSnapshot.mockResolvedValue(SNAP);
+  mount();
+  await flush();
+  act(() => periodButton()!.click());
+  const week = [...host.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((o) => o.textContent === "7D")!;
+  act(() => week.click());
+  await flush();
+  expect(getHistory).toHaveBeenCalledWith("1W");
+});
+
+it("ignores an unknown period in the URL", async () => {
+  getSnapshot.mockResolvedValue(SNAP);
+  mount("/host?period=ALL");
+  await flush();
+  expect(getHistory).toHaveBeenCalledWith("1D");
 });

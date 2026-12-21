@@ -822,6 +822,11 @@ async def startup(application: Application) -> None:
 
     schedule_update_checks(application)
 
+    # Host page history: CPU/RAM/load/network/disk, one row a minute.
+    from condor import host_history
+
+    _spawn_background(host_history.run_sampler(), "Host history sampler")
+
     # Usage telemetry (FEAT-023). init() resolves the consent level once so the
     # taps never read the disk on a hot path, and only materializes the
     # install's random ids when telemetry is actually on. The jobs are

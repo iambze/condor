@@ -13,11 +13,12 @@ import {
   ArrowUpRight,
   ArrowDownRight,
 } from "lucide-react";
-import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { ChartState } from "@/components/charts/ChartState";
 import { NoServerCard } from "@/components/NoServerCard";
+import { PeriodMenu } from "@/components/ui/PeriodMenu";
 import { OrdersTab } from "@/components/portfolio/OrdersTab";
 import { PositionsTab } from "@/components/portfolio/PositionsTab";
 import { ClosedTradesTab } from "@/components/trade/ClosedTradesTab";
@@ -631,66 +632,6 @@ function stepPathBack(pts: { x: number; y: number }[]): string {
   return d;
 }
 
-/** The chart's period menu: a small dropdown, as on Hyperliquid's account chart. */
-function PeriodMenu({ period, onChange }: { period: string; onChange: (p: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", esc);
-    };
-  }, [open]);
-
-  return (
-    <div ref={ref} className="relative" data-period-menu>
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-label="Chart period"
-        className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]"
-      >
-        {periodLabel(period)}
-        <ChevronDown className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} />
-      </button>
-      {open && (
-        <div
-          role="listbox"
-          aria-label="Chart period"
-          className="absolute right-0 z-20 mt-1 min-w-[4.5rem] rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] py-1 shadow-lg"
-        >
-          {TIME_PERIODS.map((p) => (
-            <button
-              key={p}
-              type="button"
-              role="option"
-              aria-selected={p === period}
-              onClick={() => {
-                onChange(p);
-                setOpen(false);
-              }}
-              className={`block w-full px-3 py-1 text-left text-[11px] transition-colors hover:bg-[var(--color-surface-hover)] ${
-                p === period ? "text-[var(--color-accent)] font-medium" : "text-[var(--color-text-muted)]"
-              }`}
-            >
-              {periodLabel(p)}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function PortfolioEvolution({
   server,
   range,
@@ -899,7 +840,12 @@ function PortfolioEvolution({
             <Layers className="h-3.5 w-3.5" />
           </button>
         </div>
-        <PeriodMenu period={range} onChange={(p) => { onRangeChange(p); setHover(null); }} />
+        <PeriodMenu
+          period={range}
+          periods={TIME_PERIODS as readonly string[]}
+          label={periodLabel}
+          onChange={(p) => { onRangeChange(p); setHover(null); }}
+        />
         </div>
       </div>
 
