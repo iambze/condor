@@ -1361,13 +1361,15 @@ export function Portfolio() {
         currencySymbol={currencySymbol}
       />
 
-      {/* Portfolio Evolution + Top Holdings side by side */}
+      {/* Portfolio Evolution + Top Holdings side by side: the chart gets 4/5,
+          the holdings 1/5 — never narrower than 240px, where names and
+          amounts would start to collide. */}
       <div className="flex flex-col lg:flex-row gap-4">
-        <div className={connectors.length > 0 && topTokens.length > 0 ? "lg:flex-[2] min-w-0" : "w-full"}>
+        <div className={connectors.length > 0 && topTokens.length > 0 ? "lg:flex-[4] min-w-0" : "w-full"}>
           <PortfolioEvolution server={server!} range={period} onRangeChange={setPeriod} convertFromUsd={convertFromUsd} currencySymbol={currencySymbol} />
         </div>
         {connectors.length > 0 && topTokens.length > 0 && (
-          <div className="lg:flex-1 min-w-0">
+          <div className="lg:flex-1 min-w-0 lg:min-w-[240px]">
             <TokenBarChart tokens={topTokens} title="Top Holdings" totalPortfolioValue={totalUsd} />
           </div>
         )}
@@ -1480,7 +1482,14 @@ export function Portfolio() {
               </div>
 
               <div style={{ display: tab === "history" ? undefined : "none" }}>
-                <OrderHistoryTab server={server!} pair="" connector="" active={tab === "history"} />
+                <OrderHistoryTab
+                  server={server!}
+                  pair=""
+                  connector=""
+                  active={tab === "history"}
+                  sinceMs={closedSinceMs}
+                  windowLabel={periodPhrase(period)}
+                />
               </div>
 
               <div style={{ display: tab === "closed" ? undefined : "none" }}>

@@ -60,13 +60,13 @@ function order(over: Partial<HyperliquidHistoricalOrder>): HyperliquidHistorical
 let container: HTMLDivElement;
 let root: Root;
 
-async function mount(pair = "ONDO-USD") {
+async function mount(pair = "ONDO-USD", window: { sinceMs?: number; windowLabel?: string } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root.render(
       <QueryClientProvider client={client}>
         <MemoryRouter>
-          <OrderHistoryTab server="local" pair={pair} connector="hyperliquid_perpetual" active />
+          <OrderHistoryTab server="local" pair={pair} connector="hyperliquid_perpetual" active {...window} />
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -101,6 +101,20 @@ describe("OrderHistoryTab", () => {
     await mount();
     expect(rows()).toHaveLength(57);
     expect(container.textContent).not.toContain("Show more");
+  });
+
+  it("keeps only the orders placed since sinceMs, under the window label", async () => {
+    const orders = [0, 1, 2, 3, 4].map((i) => order({ oid: i + 1, time: 1_797_700_000_000 - i * 60_000 }));
+    getHistory.mockResolvedValue({ address: ADDRESS, orders });
+    await mount("ONDO-USD", { sinceMs: 1_797_700_000_000 - 60_000, windowLabel: "1D" });
+    expect(rows()).toHaveLength(2);
+    expect(container.querySelector("[data-testid=order-history-summary]")?.textContent).toContain("2 orders · 1D");
+  });
+
+  it("says the period is empty rather than the wallet", async () => {
+    getHistory.mockResolvedValue({ address: ADDRESS, orders: [order({ time: 1_000 })] });
+    await mount("ONDO-USD", { sinceMs: 2_000, windowLabel: "7D" });
+    expect(container.textContent).toContain("No orders in 7D");
   });
 
   it("reads like Hyperliquid's row, and links an order on another market", async () => {
