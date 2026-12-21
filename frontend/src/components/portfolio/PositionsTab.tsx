@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { feeAmount, lpStateStyle, rangeFraction, type LpPosition } from "@/components/dex/lp-position";
 import { type ConsolidatedPosition } from "@/lib/api";
 import { formatPnl, formatPriceSig, formatUsd, pnlColor } from "@/lib/formatters";
+import { tradeHref } from "@/lib/chartFocus";
 
 /** The quote a hold's numbers are denominated in — its pair's, as elsewhere. */
 function quoteOf(pair: string): string {
@@ -173,7 +174,11 @@ export function PositionsTab({
                       data-hold-row
                       onClick={() =>
                         navigate(
-                          `/trade?connector=${encodeURIComponent(pos.connector_name)}&pair=${encodeURIComponent(pos.trading_pair)}`,
+                          tradeHref(
+                            pos.connector_name,
+                            pos.trading_pair,
+                            pos.position_side ? { kind: "position", side: pos.position_side } : undefined,
+                          ),
                         )
                       }
                       className="group cursor-pointer border-b border-[var(--color-border)]/40 transition-colors last:border-0 hover:bg-[var(--color-surface-hover)]"
