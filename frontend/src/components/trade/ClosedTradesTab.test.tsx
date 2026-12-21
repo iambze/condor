@@ -116,18 +116,12 @@ describe("ClosedTradesTab display limit", () => {
   const many = (n: number) =>
     Array.from({ length: n }, (_, i) => trade({ oid: i + 1, time: 1_797_700_000_000 - i * 60_000 }));
   const rows = () => document.querySelectorAll('[data-testid="closed-trade-row"]').length;
-  const more = () => document.querySelector<HTMLButtonElement>('[data-testid="closed-show-more"]');
-
-  it("shows 50 rows, adds 50 per Show more, and totals every trade read", async () => {
+  it("lists every trade at once and totals them: the pane scrolls, it does not page", async () => {
     getClosed.mockResolvedValue({ address: "0x" + "ab".repeat(20), trades: many(120) });
     await mount();
-    expect(rows()).toBe(50);
-    expect(document.querySelector('[data-testid="closed-totals"]')?.textContent).toContain("120 trades");
-    await act(async () => more()!.click());
-    expect(rows()).toBe(100);
-    await act(async () => more()!.click());
     expect(rows()).toBe(120);
-    expect(more()).toBeNull();
+    expect(document.querySelector('[data-testid="closed-totals"]')?.textContent).toContain("120 trades");
+    expect(document.body.textContent).not.toContain("Show more");
   });
 
   it("keeps only the trades closed since sinceMs, under the window label", async () => {
@@ -136,7 +130,6 @@ describe("ClosedTradesTab display limit", () => {
     await mount({ sinceMs: 1_797_700_000_000 - 2 * 60_000, windowLabel: "7D" });
     expect(rows()).toBe(3);
     expect(document.querySelector('[data-testid="closed-totals"]')?.textContent).toContain("3 trades · 7D");
-    expect(more()).toBeNull();
   });
 });
 

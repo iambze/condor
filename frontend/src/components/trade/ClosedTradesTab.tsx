@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Loader2 } from "lucide-react";
@@ -9,9 +8,6 @@ import { formatPriceSig, pnlColor } from "@/lib/formatters";
 
 const REFETCH_MS = 60_000;
 const PERP_CONNECTOR = "hyperliquid_perpetual";
-/** Rows shown at first and added by each "Show more". Display only: the data read is unchanged. */
-export const CLOSED_TRADES_PAGE = 50;
-
 function fmtUsd(v: number): string {
   const sign = v < 0 ? "-" : v > 0 ? "+" : "";
   return `${sign}$${Math.abs(v).toFixed(Math.abs(v) < 1 ? 3 : 2)}`;
@@ -41,7 +37,6 @@ interface Props {
 }
 
 export function ClosedTradesTab({ server, pair, connector, active, days = 90, sinceMs, windowLabel }: Props) {
-  const [shown, setShown] = useState(CLOSED_TRADES_PAGE);
   const { data, isLoading, error } = useQuery({
     ...closedTradesQuery(server, days),
     enabled: !!server && active,
@@ -103,7 +98,7 @@ export function ClosedTradesTab({ server, pair, connector, active, days = 90, si
           </tr>
         </thead>
         <tbody>
-          {trades.slice(0, shown).map((t) => {
+          {trades.map((t) => {
             const onScreen = t.trading_pair === pair && connector === PERP_CONNECTOR;
             return (
               <tr
@@ -150,16 +145,6 @@ export function ClosedTradesTab({ server, pair, connector, active, days = 90, si
           })}
         </tbody>
       </table>
-      {trades.length > shown && (
-        <button
-          type="button"
-          data-testid="closed-show-more"
-          onClick={() => setShown((n) => n + CLOSED_TRADES_PAGE)}
-          className="w-full py-2 text-[11px] font-medium text-[var(--color-primary)] hover:bg-[var(--color-primary-fill)]/5"
-        >
-          Show more ({Math.min(CLOSED_TRADES_PAGE, trades.length - shown)} of {trades.length - shown} left)
-        </button>
-      )}
     </div>
   );
 }
