@@ -1,3 +1,4 @@
+import { tz } from "@/lib/time";
 /**
  * Reads an executor's exit barriers (stop loss, take profit, time limit).
  *
@@ -74,6 +75,6 @@ export function formatTimeLimit(timeLimit: number, startTs?: unknown): string {
   const start = Number(startTs);
   if (!Number.isFinite(start) || start <= 0) return dur;
   const end = new Date((start + timeLimit) * 1000);
-  const hhmm = end.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const hhmm = end.toLocaleTimeString([], tz({ hour: "2-digit", minute: "2-digit" }));
   return `${dur} (closes ${hhmm})`;
 }

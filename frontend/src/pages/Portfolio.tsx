@@ -42,6 +42,7 @@ import { ACTIVE_ORDERS_REFETCH_MS } from "@/lib/activeOrders";
 import { closedTotals, closedTradesQuery } from "@/lib/closedTrades";
 import { agentsQuery, EXECUTORS_REFETCH_MS, executorsQuery } from "@/lib/queryClient";
 import { getThemeColors } from "@/lib/theme-colors";
+import { tz } from "@/lib/time";
 
 // ── Formatters ──
 
@@ -595,17 +596,17 @@ function ConnectorRow({
 function formatAxisTime(ts: number, range: string) {
   const d = new Date(ts * 1000);
   if (INTRADAY_PERIODS.includes(range))
-    return d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
-  if (range === "1W") return d.toLocaleDateString("en-US", { weekday: "short" });
-  if (range === "6M" || range === "ALL") return d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    return d.toLocaleTimeString("en-US", tz({ hour: "2-digit", minute: "2-digit", hour12: false }));
+  if (range === "1W") return d.toLocaleDateString("en-US", tz({ weekday: "short" }));
+  if (range === "6M" || range === "ALL") return d.toLocaleDateString("en-US", tz({ month: "short", year: "2-digit" }));
+  return d.toLocaleDateString("en-US", tz({ month: "short", day: "numeric" }));
 }
 
 function formatTooltipDate(ts: number, range: string) {
   const d = new Date(ts * 1000);
   if (INTRADAY_PERIODS.includes(range) || range === "1W")
-    return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+    return d.toLocaleString("en-US", tz({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
+  return d.toLocaleDateString("en-US", tz({ month: "short", day: "numeric", year: "numeric" }));
 }
 
 /**

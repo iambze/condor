@@ -11,6 +11,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ReportFrame } from "@/components/routines/ReportFrame";
 import { InlineConfirm } from "@/components/ui/InlineConfirm";
 import { type ReportSummary } from "@/lib/api";
+import { tz } from "@/lib/time";
 
 interface ReportViewerProps {
   report: ReportSummary;
@@ -79,7 +80,7 @@ export function ReportViewer({
             {report.title}
           </h2>
           <div className="flex items-center gap-2 text-[10px] text-[var(--color-text-muted)]">
-            <span>{new Date(report.created_at).toLocaleString()}</span>
+            <span>{new Date(report.created_at).toLocaleString(undefined, tz())}</span>
             {report.source_name && (
               <span>{report.source_type}: {report.source_name}</span>
             )}

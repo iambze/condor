@@ -5260,6 +5260,16 @@ export const api = {
       { method: "DELETE" },
     ),
 
+  // ── Display time zone (Settings → Appearance) ──
+
+  getDisplaySettings: () => apiFetch<{ timezone: string | null }>("/api/v1/settings/display"),
+
+  updateDisplaySettings: (timezone: string | null) =>
+    apiFetch<{ timezone: string | null }>("/api/v1/settings/display", {
+      method: "PUT",
+      body: JSON.stringify({ timezone }),
+    }),
+
   // ── Voice Settings ──
 
   getVoiceSettings: () =>
