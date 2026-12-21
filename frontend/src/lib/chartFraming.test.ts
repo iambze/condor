@@ -74,6 +74,18 @@ describe("selectionLogicalRange", () => {
     expect(r).toEqual({ from: 100 - FRAME_BARS_BEFORE, to: 102 + FRAME_BARS_AFTER });
   });
 
+  it("shows at least a quarter of the picked range", () => {
+    // 6h range on 1m bars: >= 90 bars, extra split two thirds before.
+    const r = selectionLogicalRange(bars, { start: T0 + 150 * 60, end: T0 + 152 * 60 }, 6 * 3600)!;
+    expect(r.to - r.from).toBeGreaterThanOrEqual(90);
+    expect(150 - r.from).toBeGreaterThan(r.to - 152);
+  });
+
+  it("leaves a frame already wider than the range share alone", () => {
+    const r = selectionLogicalRange(bars, { start: T0 + 50 * 60, end: T0 + 150 * 60 }, 3600);
+    expect(r).toEqual({ from: 20, to: 180 });
+  });
+
   it("is null without bars", () => {
     expect(selectionLogicalRange([], { start: 1, end: 2 })).toBeNull();
   });
