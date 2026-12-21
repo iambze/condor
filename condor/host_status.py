@@ -62,6 +62,9 @@ _DOCKER_TTL = 10.0
 _APT_TTL = 600.0
 _SYSTEMD_TTL = 60.0
 _CMD_TIMEOUT = 10.0
+# Written by deploy/host-maintenance (root, 04:00 UTC timer); read-only here.
+MAINTENANCE_STATE = Path("/var/lib/condor-host/maintenance.json")
+MAINTENANCE_DEFER_WARN_DAYS = 3
 
 DOCKER_ACTIONS = ("start", "stop", "restart")
 
@@ -384,6 +387,18 @@ def _reboot_required() -> dict:
     return {"required": flag.exists(), "packages": sorted(set(pkgs))}
 
 
+def _maintenance() -> dict:
+    """What the guarded maintenance timer last decided, if it is installed."""
+    try:
+        data = json.loads(MAINTENANCE_STATE.read_text())
+    except (OSError, ValueError):
+        return {"installed": False}
+    if not isinstance(data, dict):
+        return {"installed": False}
+    data["installed"] = True
+    return data
+
+
 # ---------------------------------------------------------------------------
 # Docker
 # ---------------------------------------------------------------------------
@@ -586,6 +601,25 @@ def _alerts(snap: dict) -> list[dict]:
     sec = snap["updates"].get("security")
     if sec:
         add("warning", "security_updates", f"{sec} security update(s) pending")
+    maint = snap.get("maintenance") or {}
+    since = maint.get("deferred_since")
+    if since and snap["reboot"]["required"]:
+        days = (snap["ts"] - since) / 86400
+        if days >= MAINTENANCE_DEFER_WARN_DAYS:
+            add(
+                "warning",
+                "reboot_deferred",
+                f"Maintenance reboot deferred for {days:.0f} days (trading never idle at 04:00 UTC)",
+            )
+    missing = (maint.get("last_post_boot") or {}).get("loops_missing") or []
+    if missing and (maint.get("last_post_boot") or {}).get("ts", 0) > snap["host"].get(
+        "boot_time", 0
+    ):
+        add(
+            "warning",
+            "loops_missing",
+            f"Loops not back after reboot: {', '.join(missing)}",
+        )
     failed = snap["systemd"].get("failed_units") or []
     if failed:
         add(
@@ -621,6 +655,7 @@ async def snapshot() -> dict:
             "io": _rates(),
             "processes": _processes(),
             "reboot": _reboot_required(),
+            "maintenance": _maintenance(),
         }
     )
     updates, systemd, docker = await asyncio.gather(_updates(), _systemd(), _docker())

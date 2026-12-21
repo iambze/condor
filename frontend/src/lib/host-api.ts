@@ -109,7 +109,39 @@ export interface HostSnapshot {
   reboot: { required: boolean; packages: string[] };
   updates: { pending: number | null; security: number | null; last_update: number | null };
   systemd: { failed_units: string[] | null };
+  /** Optional: older engines don't send it. */
+  maintenance?: HostMaintenance;
   docker: { available: boolean; error: string | null; containers: HostContainer[] };
+}
+
+export type MaintenanceDecision = "not_needed" | "deferred" | "rebooted" | "would_reboot";
+
+export interface MaintenanceCheck {
+  ts: number;
+  decision: MaintenanceDecision;
+  reason: string;
+  packages?: string[];
+  active_executors?: number;
+  open_positions?: string[];
+}
+
+/** Written by deploy/host-maintenance (04:00 UTC timer); `installed: false` when absent. */
+export interface HostMaintenance {
+  installed: boolean;
+  updated_at?: number;
+  policy?: {
+    reboot_window: string;
+    auto_sources: string[];
+    manual_sources: string[];
+    reboot_guard: string;
+  };
+  last_check?: MaintenanceCheck;
+  history?: MaintenanceCheck[];
+  deferred_since?: number | null;
+  last_reboot?: { ts: number; packages: string[] };
+  last_post_boot?: { ts: number; condor_up: boolean; loops_back: string[]; loops_missing: string[] };
+  manual_updates?: { package: string; installed: string; candidate: string }[];
+  recent_upgrades?: { date: string; source: "auto" | "manual"; packages: string[]; count: number }[];
 }
 
 export interface HostSummary {
