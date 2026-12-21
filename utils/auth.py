@@ -5,6 +5,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
 from config_manager import ServerPermission, UserRole, get_config_manager
+from condor.display_time import current_user_id
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +156,7 @@ def restricted(func):
         # User is approved (USER or ADMIN role)
         # Store user_id in context for access control in subsequent calls
         context.user_data["_user_id"] = user_id
+        current_user_id.set(user_id)
         _capture_identity(update)
         _refresh_active_server(update, context)
         return await func(update, context, *args, **kwargs)
@@ -181,6 +183,7 @@ def admin_required(func):
                 )
             return
 
+        current_user_id.set(user_id)
         return await func(update, context, *args, **kwargs)
 
     return wrapped

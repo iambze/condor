@@ -15,7 +15,7 @@ import { useServer } from "@/hooks/useServer";
 import { NAV_ITEMS, FULL_BLEED_ROUTES } from "@/lib/nav";
 import { routeFacts } from "@/lib/pageFacts";
 import { api } from "@/lib/api";
-import { setDisplayTimeZone, useDisplayTimeZone } from "@/lib/time";
+import { browserTimeZone, setDisplayTimeZone, useDisplayTimeZone } from "@/lib/time";
 import { useViewFacts } from "@/lib/viewFacts";
 import { AccountMenu } from "./AccountMenu";
 import { CurrencySelector } from "./CurrencySelector";
@@ -60,7 +60,7 @@ function AppShellBody() {
   // charts included, is re-told in the new zone.
   const { data: display } = useQuery({
     queryKey: ["settings", "display"],
-    queryFn: () => api.getDisplaySettings(),
+    queryFn: () => api.getDisplaySettings(browserTimeZone()),
     staleTime: 5 * 60_000,
   });
   useEffect(() => {
