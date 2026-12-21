@@ -5,6 +5,7 @@ import {
   Cpu,
   FileText,
   HardDrive,
+  History,
   Loader2,
   MemoryStick,
   Play,
@@ -14,7 +15,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -39,6 +40,7 @@ import {
   HOST_KEY,
   type HostContainer,
   type HostSnapshot,
+  type MaintenanceDecision,
   TONE_COLOR,
   formatBytes,
   hostApi,
@@ -285,6 +287,95 @@ function LogsPanel({ name, onClose }: { name: string; onClose: () => void }) {
 }
 
 const ACTION_ICON: Record<DockerAction, typeof Play> = { start: Play, stop: Square, restart: RotateCw };
+
+const DECISION: Record<MaintenanceDecision, { label: string; tone: BadgeTone }> = {
+  not_needed: { label: "no reboot needed", tone: "success" },
+  deferred: { label: "reboot deferred", tone: "warning" },
+  rebooted: { label: "rebooted", tone: "primary" },
+  would_reboot: { label: "would reboot (dry run)", tone: "neutral" },
+};
+
+function when(ts: number | null | undefined): string {
+  return ts ? new Date(ts * 1000).toLocaleString() : "never";
+}
+
+function MaintenanceCard({ snap }: { snap: HostSnapshot }) {
+  const m = snap.maintenance;
+  if (!m?.installed) {
+    return (
+      <Card>
+        <CardHeader icon={<History />} title="Automatic updates" description="Maintenance timer not installed" />
+        <p className="text-sm text-[var(--color-text-muted)]">
+          Run <code>sudo deploy/host-maintenance/install.sh</code> to enable the guarded 04:00 UTC reboot window.
+        </p>
+      </Card>
+    );
+  }
+  const last = m.last_check;
+  const decision = last ? DECISION[last.decision] : undefined;
+  const rows: [string, ReactNode][] = [
+    ["Auto-updated", m.policy?.auto_sources.join(", ") ?? "—"],
+    ["Manual only", m.policy?.manual_sources.join(", ") ?? "—"],
+    ["Reboot window", `${m.policy?.reboot_window ?? "—"} · only if ${m.policy?.reboot_guard ?? "idle"}`],
+    ["Last check", when(last?.ts)],
+    ["Last maintenance reboot", when(m.last_reboot?.ts)],
+  ];
+  if (m.deferred_since) rows.push(["Deferred since", when(m.deferred_since)]);
+  if (m.last_post_boot) {
+    const pb = m.last_post_boot;
+    rows.push([
+      "After last reboot",
+      `${pb.condor_up ? "Condor up" : "Condor DOWN"}` +
+        (pb.loops_back.length ? ` · back: ${pb.loops_back.join(", ")}` : "") +
+        (pb.loops_missing.length ? ` · missing: ${pb.loops_missing.join(", ")}` : ""),
+    ]);
+  }
+  return (
+    <Card>
+      <CardHeader
+        icon={<History />}
+        title="Automatic updates"
+        description={last ? last.reason : "waiting for the first check"}
+        actions={decision && <Badge tone={decision.tone} dot>{decision.label}</Badge>}
+      />
+      <div className="grid gap-6 md:grid-cols-2">
+        <dl className="space-y-2 text-sm">
+          {rows.map(([k, v]) => (
+            <div key={k} className="flex justify-between gap-3">
+              <dt className="text-[var(--color-text-muted)]">{k}</dt>
+              <dd className="text-right">{v}</dd>
+            </div>
+          ))}
+          {m.manual_updates && m.manual_updates.length > 0 && (
+            <div className="rounded-md bg-[var(--color-yellow)]/10 px-3 py-2 text-xs">
+              Docker update available (install by hand when nothing is open):{" "}
+              {m.manual_updates.map((d) => `${d.package} ${d.installed} → ${d.candidate}`).join(", ")}
+            </div>
+          )}
+        </dl>
+        <div>
+          <div className="mb-2 text-xs font-medium text-[var(--color-text-muted)]">Recent package updates</div>
+          {m.recent_upgrades && m.recent_upgrades.length > 0 ? (
+            <ul className="space-y-1.5 text-xs">
+              {m.recent_upgrades.map((r) => (
+                <li key={`${r.date}-${r.source}`} className="flex gap-2">
+                  <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]">{r.date}</span>
+                  <Badge tone={r.source === "auto" ? "success" : "neutral"}>{r.source}</Badge>
+                  <span className="truncate" title={r.packages.join(", ")}>
+                    {r.count} pkg · {r.packages.slice(0, 6).join(", ")}
+                    {r.count > 6 ? "…" : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-[var(--color-text-muted)]">No package updates recorded.</p>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
 
 function DockerCard({ snap }: { snap: HostSnapshot }) {
   const qc = useQueryClient();
@@ -702,6 +793,8 @@ export function Host() {
       </div>
 
       <DockerCard snap={snap} />
+
+      <MaintenanceCard snap={snap} />
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
