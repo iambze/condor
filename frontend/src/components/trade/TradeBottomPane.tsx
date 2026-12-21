@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronUp, ChevronDown, Loader2, Square, Trash2, Wallet, Clock, ArrowUpDown, ArrowUp, ArrowDown, ArrowRight } from "lucide-react";
+import { Loader2, Square, Trash2, Wallet, Clock, ArrowUpDown, ArrowUp, ArrowDown, ArrowRight } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { api, type ExecutorInfo, type ConsolidatedPosition } from "@/lib/api";
@@ -22,6 +22,7 @@ import { formatTimeLimit, readTripleBarrier } from "@/lib/tripleBarrier";
 import { executorsQuery } from "@/lib/queryClient";
 import { ConfirmDialog } from "@/components/agent/ConfirmDialog";
 import { ClosedTradesTab } from "./ClosedTradesTab";
+import { PaneTabBar, PaneToggleBar } from "./PaneChrome";
 import { OrderHistoryTab } from "./OrderHistoryTab";
 import { HoldsTable } from "@/components/portfolio/PositionsTab";
 import { focusParam, tradeHref, type FocusSpec } from "@/lib/chartFocus";
@@ -550,12 +551,12 @@ export function TradeBottomPane({
   return (
     <div ref={containerRef} className="border-t border-[var(--color-border)] bg-[var(--color-surface)] h-full flex flex-col relative">
       {/* Toggle handle + balance bar */}
-      <button
-        onClick={toggleExpanded}
-        data-testid="trade-pane-toggle"
-        className="flex w-full items-center justify-between px-3 py-1.5 text-[10px] text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] transition-colors shrink-0"
-      >
-        <div className="flex items-center gap-3">
+      <PaneToggleBar
+        expanded={expanded}
+        onToggle={toggleExpanded}
+        testId="trade-pane-toggle"
+        left={
+          <>
           <span>
             {runningCount} running executor{runningCount !== 1 ? "s" : ""}
             {" · "}
@@ -570,9 +571,10 @@ export function TradeBottomPane({
               <span className="font-mono">{fmtVol(totalVolume)} vol</span>
             </>
           )}
-        </div>
-        <div className="flex items-center gap-3">
-          {/* Balance indicators */}
+          </>
+        }
+        right={
+          /* Balance indicators */
           <div className="flex items-center gap-2">
             <Wallet className="h-3 w-3 text-[var(--color-text-muted)]" />
             {isSpot && balances.base !== null && (
@@ -589,83 +591,36 @@ export function TradeBottomPane({
               <span className="text-[var(--color-text-muted)]">—</span>
             )}
           </div>
-          <span className="text-[var(--color-border)]">|</span>
-          {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronUp className="h-3 w-3" />}
-        </div>
-      </button>
+        }
+      />
 
       {expanded && (
         <div className="flex flex-col min-h-0 flex-1">
           {/* Tabs */}
-          <div className="flex border-t border-[var(--color-border)] shrink-0">
-            <button
-              onClick={() => setTab("executors")}
-              className={`flex-1 px-3 py-1.5 text-[11px] font-medium transition-colors ${
-                tab === "executors"
-                  ? "border-b-2 border-[var(--color-primary)] text-[var(--color-primary)]"
-                  : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-              }`}
-            >
-              Executors ({runningCount})
-            </button>
-            <button
-              onClick={() => setTab("positions")}
-              className={`flex-1 px-3 py-1.5 text-[11px] font-medium transition-colors ${
-                tab === "positions"
-                  ? "border-b-2 border-[var(--color-primary)] text-[var(--color-primary)]"
-                  : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-              }`}
-            >
-              Positions ({allPositions.length})
-              {isLoadingPositions && <Loader2 className="ml-1 inline h-3 w-3 animate-spin" />}
-            </button>
-            <button
-              onClick={() => setTab("orders")}
-              className={`flex-1 px-3 py-1.5 text-[11px] font-medium transition-colors ${
-                tab === "orders"
-                  ? "border-b-2 border-[var(--color-primary)] text-[var(--color-primary)]"
-                  : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-              }`}
-            >
-              Open orders ({openOrders.length})
-              {isLoadingOrders && <Loader2 className="ml-1 inline h-3 w-3 animate-spin" />}
-            </button>
-            {showClosed && (
-              <button
-                onClick={() => setTab("history")}
-                className={`flex-1 px-3 py-1.5 text-[11px] font-medium transition-colors ${
-                  tab === "history"
-                    ? "border-b-2 border-[var(--color-primary)] text-[var(--color-primary)]"
-                    : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-                }`}
+          <PaneTabBar
+            active={tab}
+            onChange={setTab}
+            tabs={[
+              { key: "executors", label: "Executors", count: runningCount },
+              { key: "positions", label: "Positions", count: allPositions.length, loading: isLoadingPositions },
+              { key: "orders", label: "Open orders", count: openOrders.length, loading: isLoadingOrders },
+              { key: "history", label: "Order history", hidden: !showClosed },
+              { key: "closed", label: "Closed trades", count: closedInRange?.length ?? null, hidden: !showClosed },
+            ]}
+            trailing={
+              /* This pane is the slice for one market or pool; Activity is where
+                 every executor and position lives, with history and PnL — so the
+                 door to it sits beside the tabs that show the slice. */
+              <Link
+                to="/bots"
+                className="flex shrink-0 items-center gap-1 border-l border-[var(--color-border)] px-3 text-[11px] font-medium text-[var(--color-primary)] transition-colors hover:bg-[var(--color-surface-hover)]"
+                title="Every executor and position, with history and PnL"
               >
-                Order history
-              </button>
-            )}
-            {showClosed && (
-              <button
-                onClick={() => setTab("closed")}
-                className={`flex-1 px-3 py-1.5 text-[11px] font-medium transition-colors ${
-                  tab === "closed"
-                    ? "border-b-2 border-[var(--color-primary)] text-[var(--color-primary)]"
-                    : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-                }`}
-              >
-                Closed trades{closedInRange && ` (${closedInRange.length})`}
-              </button>
-            )}
-            {/* This pane is the slice for one market or pool; Activity is where
-                every executor and position lives, with history and PnL — so the
-                door to it sits beside the tabs that show the slice. */}
-            <Link
-              to="/bots"
-              className="flex shrink-0 items-center gap-1 border-l border-[var(--color-border)] px-3 text-[11px] font-medium text-[var(--color-primary)] transition-colors hover:bg-[var(--color-surface-hover)]"
-              title="Every executor and position, with history and PnL"
-            >
-              All in Activity
-              <ArrowRight className="h-3 w-3" />
-            </Link>
-          </div>
+                All in Activity
+                <ArrowRight className="h-3 w-3" />
+              </Link>
+            }
+          />
 
           {/* Content */}
           <div className="overflow-y-auto flex-1">

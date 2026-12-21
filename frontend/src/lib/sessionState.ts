@@ -269,6 +269,9 @@ export const BUBBLE_OPEN_KEY = "condor_bubble_open";
  */
 export const TRADE_BOTTOM_PANE_KEY = "condor_trade_bottom_pane";
 
+/** Whether the Portfolio's tabbed pane is unfolded; same reading as the Trade one. */
+export const PORTFOLIO_PANE_KEY = "condor_portfolio_pane";
+
 /**
  * Whether `/trade`'s right column (order form + depth) is folded away
  * (pages/CreateExecutor).

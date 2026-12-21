@@ -1,4 +1,4 @@
-import { ArrowRight, Layers } from "lucide-react";
+import { ArrowRight, Loader2 } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -55,7 +55,21 @@ function sourceLabel(pos: ConsolidatedPosition): string {
 const TH = "px-4 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider text-[var(--color-text-muted)]";
 const THR = `${TH} text-right`;
 const TD = "px-4 py-2.5";
-const TDR = `${TD} text-right font-mono tabular-nums`;
+// The Trade pane's dense cells.
+const CTH = "px-3 py-1.5 text-left text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)] whitespace-nowrap";
+const CTHR = `${CTH} text-right`;
+const CTD = "px-3 py-1.5 whitespace-nowrap";
+const CTDR = `${CTD} text-right font-mono tabular-nums`;
+
+/** A section's title row inside the pane, in the style of its info strips. */
+function SectionStrip({ title, note }: { title: string; note: string }) {
+  return (
+    <div className="flex gap-4 border-b border-[var(--color-border)] px-3 py-1 text-[10px] text-[var(--color-text-muted)]">
+      <span className="font-semibold uppercase tracking-wider text-[var(--color-text)]">{title}</span>
+      <span className="ml-auto">{note}</span>
+    </div>
+  );
+}
 
 /** Where a hold's row leads: its market on `/trade`, framed on the position. */
 function holdHref(pos: ConsolidatedPosition): string {
@@ -100,11 +114,9 @@ export function HoldsTable({
   rowTestId,
 }: HoldsTableProps) {
   const navigate = useNavigate();
-  const th = compact
-    ? "px-3 py-1.5 text-left text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)] whitespace-nowrap"
-    : TH;
+  const th = compact ? CTH : TH;
   const thr = compact ? `${th} text-right` : THR;
-  const td = compact ? "px-3 py-1.5 whitespace-nowrap" : TD;
+  const td = compact ? CTD : TD;
   const tdr = `${td} text-right font-mono tabular-nums`;
   return (
     <table className={`w-full ${compact ? "text-[11px]" : "text-sm"}`}>
@@ -264,15 +276,9 @@ export function PositionsTab({
 
   if (isLoading && !holds.length && !lpPositions.length) {
     return (
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4 space-y-3">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <div
-            key={i}
-            className="h-4 rounded bg-[var(--color-border)] animate-pulse"
-            style={{ width: `${85 - i * 10}%` }}
-          />
-        ))}
-      </div>
+      <p className="py-3 text-center text-[var(--color-text-muted)]">
+        <Loader2 className="mr-1 inline h-3 w-3 animate-spin" /> Loading positions…
+      </p>
     );
   }
 
@@ -280,61 +286,48 @@ export function PositionsTab({
   // strip renders `null` because nobody asked for it; this one was asked for.
   if (!sortedHolds.length && !lpPositions.length) {
     return (
-      <div className="flex flex-col items-center gap-2 py-16 text-[var(--color-text-muted)]">
-        <Layers className="h-10 w-10" />
-        <p>No open positions.</p>
-        <p className="text-sm">
-          A position appears here when an executor or bot opens one.
-        </p>
-        <button
-          onClick={() => navigate("/trade")}
-          className="mt-1 text-sm text-[var(--color-primary)] hover:underline"
-        >
+      <p className="py-3 text-center text-[var(--color-text-muted)]">
+        No open positions. A position appears here when an executor or bot opens one.{" "}
+        <button onClick={() => navigate("/trade")} className="text-[var(--color-primary)] hover:underline">
           Open the trade workspace
         </button>
-      </div>
+      </p>
     );
   }
 
+  // The Trade pane's dense rows: the Portfolio shows this tab in the same pane.
   return (
-    <div className="space-y-6">
+    <div>
       {/* ── Holds ── */}
       {sortedHolds.length > 0 && (
         <div>
-          <div className="mb-2 flex items-baseline justify-between gap-4">
-            <h2 className="text-sm font-semibold">Holds</h2>
-            {/* Load-bearing, not decoration: this is the honest scope of the data. */}
-            <span className="text-xs text-[var(--color-text-muted)]">
-              Opened by Condor&apos;s executors and bots
-            </span>
-          </div>
-
-          <div className="overflow-x-auto rounded-lg border border-[var(--color-border)]">
-            <HoldsTable holds={sortedHolds} formatValue={formatValue} formatPnlValue={formatPnlValue} />
-          </div>
+          <SectionStrip
+            title="Holds"
+            /* Load-bearing, not decoration: this is the honest scope of the data. */
+            note="Opened by Condor's executors and bots"
+          />
+          <HoldsTable compact holds={sortedHolds} formatValue={formatValue} formatPnlValue={formatPnlValue} />
         </div>
       )}
 
       {/* ── Liquidity ── */}
       {lpPositions.length > 0 && (
         <div>
-          <div className="mb-2 flex items-baseline justify-between gap-4">
-            <h2 className="text-sm font-semibold">Liquidity</h2>
-            <span className="text-xs text-[var(--color-text-muted)]">
-              {lpPositions.length} open range{lpPositions.length === 1 ? "" : "s"}
-            </span>
-          </div>
+          <SectionStrip
+            title="Liquidity"
+            note={`${lpPositions.length} open range${lpPositions.length === 1 ? "" : "s"}`}
+          />
 
-          <div className="overflow-x-auto rounded-lg border border-[var(--color-border)]">
-            <table className="w-full text-sm">
+          <div>
+            <table className="w-full text-[11px]">
               <thead>
-                <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface)]">
-                  <th className={TH}>Pool</th>
-                  <th className={TH}>State</th>
-                  <th className={TH}>Range</th>
-                  <th className={THR}>Value</th>
-                  <th className={THR}>Fees</th>
-                  <th className={THR}>PnL</th>
+                <tr className="border-b border-[var(--color-border)]">
+                  <th className={CTH}>Pool</th>
+                  <th className={CTH}>State</th>
+                  <th className={CTH}>Range</th>
+                  <th className={CTHR}>Value</th>
+                  <th className={CTHR}>Fees</th>
+                  <th className={CTHR}>PnL</th>
                   <th className="w-8" />
                 </tr>
               </thead>
@@ -349,13 +342,13 @@ export function PositionsTab({
                       onClick={() => navigate(`/dex/${pos.network}/${pos.poolAddress}`)}
                       className="group cursor-pointer border-b border-[var(--color-border)]/40 transition-colors last:border-0 hover:bg-[var(--color-surface-hover)]"
                     >
-                      <td className={TD}>
+                      <td className={CTD}>
                         <div className="font-medium">{lpLabel(pos)}</div>
-                        <div className="text-xs text-[var(--color-text-muted)]">
+                        <div className="text-[10px] text-[var(--color-text-muted)]">
                           {pos.provider || pos.network}
                         </div>
                       </td>
-                      <td className={TD}>
+                      <td className={CTD}>
                         <span
                           className="rounded px-1.5 py-0.5 text-[10px] font-medium"
                           style={{ color: state.color, backgroundColor: state.bg }}
@@ -363,7 +356,7 @@ export function PositionsTab({
                           {state.label}
                         </span>
                       </td>
-                      <td className={TD}>
+                      <td className={CTD}>
                         {/* The same marker the pool workspace draws: a range you are
                             95% through is one swap from earning nothing. */}
                         <span className="relative block h-1 w-24 overflow-hidden rounded-full bg-[var(--color-border)]">
@@ -383,13 +376,13 @@ export function PositionsTab({
                           {formatPriceSig(pos.lowerPrice)}–{formatPriceSig(pos.upperPrice)}
                         </span>
                       </td>
-                      <td className={TDR}>
+                      <td className={CTDR}>
                         {pos.valueQuote === null ? "—" : formatUsd(pos.valueQuote)}
                       </td>
-                      <td className={`${TDR} text-[var(--color-text-muted)]`}>
+                      <td className={`${CTDR} text-[var(--color-text-muted)]`}>
                         {pos.feesQuote === null ? "—" : feeAmount(pos.feesQuote)}
                       </td>
-                      <td className={TDR} style={{ color: pnlColor(pos.pnl) }}>
+                      <td className={CTDR} style={{ color: pnlColor(pos.pnl) }}>
                         {formatPnl(pos.pnl)}
                       </td>
                       <td className="px-2 text-right">

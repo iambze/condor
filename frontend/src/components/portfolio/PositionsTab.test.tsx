@@ -296,11 +296,11 @@ describe("empty and loading", () => {
     expect(document.body.textContent).not.toContain("Holds");
   });
 
-  it("shows skeletons, not the empty line, before the first answer arrives", async () => {
+  it("says it is loading, not empty, before the first answer arrives", async () => {
     await render({ isLoading: true });
 
     expect(document.body.textContent).not.toContain("No open positions.");
-    expect(rows(".animate-pulse").length).toBeGreaterThan(0);
+    expect(document.body.textContent).toContain("Loading positions");
   });
 });
 
