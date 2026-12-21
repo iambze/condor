@@ -11,6 +11,7 @@ import {
 import type { AgentActionRow } from "@/lib/agent-attribution";
 import { api } from "@/lib/api";
 import { parseJournal, type TickEntry } from "@/lib/parse-agent";
+import { formatServerStamp } from "@/lib/time";
 
 /**
  * The run's ticks, as its navigation.
@@ -328,7 +329,7 @@ function BeatCard({
       <div className="flex items-baseline gap-2">
         <span className="font-mono text-sm font-bold">#{entry.tick}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-[var(--color-text-muted)]">
-          {entry.timestamp}
+          {formatServerStamp(entry.timestamp)}
         </span>
         <span
           className={`shrink-0 text-[10px] font-bold uppercase tracking-wider ${STATE_TEXT[state]}`}

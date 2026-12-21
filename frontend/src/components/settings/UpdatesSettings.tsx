@@ -26,6 +26,7 @@ import {
   isLive,
   updatesApi,
 } from "@/lib/updates-api";
+import { tz } from "@/lib/time";
 
 /**
  * Everything `/update` can do in Telegram, for an admin in the browser (FEAT-071).
@@ -589,7 +590,7 @@ function FinishedView({
           {when !== null && (
             <span
               className="ml-auto shrink-0 font-normal text-[11px] text-[var(--color-text-muted)]"
-              title={new Date(when * 1000).toLocaleString()}
+              title={new Date(when * 1000).toLocaleString(undefined, tz())}
             >
               {formatRelativeTime(when)}
             </span>

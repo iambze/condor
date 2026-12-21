@@ -20,6 +20,7 @@ import {
   hasHyperliquidReferrer,
   setHyperliquidReferrer,
 } from "@/lib/wallet/hyperliquid";
+import { tz } from "@/lib/time";
 
 type Phase =
   | "select-wallet"
@@ -32,11 +33,11 @@ type Phase =
 
 /** "9 Feb 2027" — the day the agent wallet stops being able to trade. */
 const formatExpiry = (epochMs: number) =>
-  new Date(epochMs).toLocaleDateString(undefined, {
+  new Date(epochMs).toLocaleDateString(undefined, tz({
     day: "numeric",
     month: "short",
     year: "numeric",
-  });
+  }));
 
 const STEP_LABEL: Record<ConnectStep, string> = {
   "switch-chain": "Approve the switch to Arbitrum One in your wallet…",
