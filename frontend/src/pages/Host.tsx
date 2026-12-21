@@ -198,6 +198,30 @@ interface ChartSeries {
   dashed?: boolean;
 }
 
+/** The chart's key, shown in the card header so it never sits on the curves. */
+function SeriesLegend({ series }: { series: ChartSeries[] }) {
+  return (
+    <ul className="flex flex-wrap justify-end gap-x-3 gap-y-1 text-xs text-[var(--color-text-muted)]" aria-label="Legend">
+      {series.map((s) => (
+        <li key={s.key} className="flex items-center gap-1.5">
+          <svg width="12" height="4" aria-hidden="true">
+            <line
+              x1="0"
+              y1="2"
+              x2="12"
+              y2="2"
+              stroke={s.color}
+              strokeWidth={s.dashed ? 1 : 2}
+              strokeDasharray={s.dashed ? "3 2" : undefined}
+            />
+          </svg>
+          {s.name}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function LiveChart({
   data,
   series,
@@ -700,6 +724,14 @@ export function Host() {
     { key: "mem", name: "RAM", color: "var(--chart-series-2)" },
     { key: "swap", name: "Swap", color: "var(--chart-series-3)" },
   ];
+  const netSeries: ChartSeries[] = [
+    { key: "rx", name: "In", color: "var(--chart-series-1)" },
+    { key: "tx", name: "Out", color: "var(--chart-series-2)" },
+  ];
+  const diskSeries: ChartSeries[] = [
+    { key: "read", name: "Read", color: "var(--chart-series-1)" },
+    { key: "write", name: "Write", color: "var(--chart-series-2)" },
+  ];
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
@@ -806,7 +838,11 @@ export function Host() {
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
-          <CardHeader title="CPU & memory" description={recorded ? "CPU average and peak per bucket" : "Live"} />
+          <CardHeader
+            title="CPU & memory"
+            description={recorded ? "CPU average and peak per bucket" : "Live"}
+            actions={<SeriesLegend series={cpuSeries} />}
+          />
           <LiveChart data={chartData} pending={pending} fmt={pct} domain={[0, 100]} series={cpuSeries} />
         </Card>
         <Card>
@@ -820,29 +856,23 @@ export function Host() {
           />
         </Card>
         <Card>
-          <CardHeader title="Network" description="Throughput, all interfaces" />
+          <CardHeader title="Network" description="Throughput, all interfaces" actions={<SeriesLegend series={netSeries} />} />
           <LiveChart
             data={chartData}
             pending={pending}
             fmt={rate}
             area
-            series={[
-              { key: "rx", name: "In", color: "var(--chart-series-1)" },
-              { key: "tx", name: "Out", color: "var(--chart-series-2)" },
-            ]}
+            series={netSeries}
           />
         </Card>
         <Card>
-          <CardHeader title="Disk I/O" description="All block devices" />
+          <CardHeader title="Disk I/O" description="All block devices" actions={<SeriesLegend series={diskSeries} />} />
           <LiveChart
             data={chartData}
             pending={pending}
             fmt={rate}
             area
-            series={[
-              { key: "read", name: "Read", color: "var(--chart-series-1)" },
-              { key: "write", name: "Write", color: "var(--chart-series-2)" },
-            ]}
+            series={diskSeries}
           />
         </Card>
       </div>
