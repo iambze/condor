@@ -12,7 +12,6 @@ Provides comprehensive pool exploration using GeckoTerminal API:
 
 import io
 import logging
-from datetime import datetime
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
@@ -2700,17 +2699,12 @@ async def show_recent_trades(
             )
             if timestamp:
                 try:
-                    # Handle pandas Timestamp
-                    if hasattr(timestamp, "strftime"):
-                        time_str = timestamp.strftime("%H:%M:%S")
-                    elif isinstance(timestamp, (int, float)):
-                        dt = datetime.fromtimestamp(timestamp)
-                        time_str = dt.strftime("%H:%M:%S")
-                    else:
-                        dt = datetime.fromisoformat(
-                            str(timestamp).replace("Z", "+00:00")
-                        )
-                        time_str = dt.strftime("%H:%M:%S")
+                    from condor.display_time import format_user_time
+
+                    # pandas Timestamp is a datetime subclass
+                    if hasattr(timestamp, "to_pydatetime"):
+                        timestamp = timestamp.to_pydatetime()
+                    time_str = format_user_time(timestamp, fmt="%H:%M:%S") or "?"
                 except Exception:
                     time_str = "?"
             else:

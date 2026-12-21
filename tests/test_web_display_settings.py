@@ -64,3 +64,12 @@ def test_refuses_an_unknown_zone(client, bad):
     r = c.put("/api/v1/settings/display", json={"timezone": bad})
     assert r.status_code == 400
     assert "display_timezone" not in cm.prefs.get(7, {})
+
+
+def test_records_the_browser_zone_for_telegram(client):
+    c, cm = client
+    c.get("/api/v1/settings/display?browser=Europe/Paris")
+    assert cm.prefs[7]["browser_timezone"] == "Europe/Paris"
+    # an unknown name is ignored, the known one kept
+    c.get("/api/v1/settings/display?browser=Mars/Base")
+    assert cm.prefs[7]["browser_timezone"] == "Europe/Paris"
