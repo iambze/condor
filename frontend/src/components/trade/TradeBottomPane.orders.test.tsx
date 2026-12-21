@@ -157,7 +157,7 @@ describe("TradeBottomPane open orders tab", () => {
     await flush();
 
     const link = [...document.querySelectorAll("a")].find((a) => a.textContent === "PUMP-USD");
-    expect(link?.getAttribute("href")).toBe("/trade?connector=hyperliquid_perpetual&pair=PUMP-USD");
+    expect(link?.getAttribute("href")).toBe("/trade?connector=hyperliquid_perpetual&pair=PUMP-USD&focus=order%3Ao1");
     expect(document.body.textContent).toContain("BUY");
     expect(document.body.textContent).toContain("LIMIT");
   });
@@ -170,7 +170,7 @@ describe("TradeBottomPane open orders tab", () => {
     await flush();
 
     const link = [...document.querySelectorAll("a")].find((a) => a.textContent === "BTC-USD");
-    expect(link?.getAttribute("href")).toBe("/trade?connector=hyperliquid_perpetual&pair=BTC-USD");
+    expect(link?.getAttribute("href")).toBe("/trade?connector=hyperliquid_perpetual&pair=BTC-USD&focus=order%3Ao1");
     expect(document.body.textContent).toContain("hyperliquid_perpetual");
   });
 
