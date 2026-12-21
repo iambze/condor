@@ -780,7 +780,14 @@ export function TradeBottomPane({
               </table>
             )}
             {showClosed && tab === "history" && server && (
-              <OrderHistoryTab server={server} pair={pair} connector={connector} active />
+              <OrderHistoryTab
+                server={server}
+                pair={pair}
+                connector={connector}
+                active
+                sinceMs={closedSinceMs}
+                windowLabel={rangeSeconds ? rangeLabel(rangeSeconds) : undefined}
+              />
             )}
             {showClosed && tab === "closed" && server && (
               <ClosedTradesTab
