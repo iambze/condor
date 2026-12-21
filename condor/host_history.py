@@ -73,7 +73,10 @@ def db_path() -> Path:
 def _connect(path: Path | None = None) -> sqlite3.Connection:
     path = path or db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=5)
+    # The sampler opens once and then writes through asyncio.to_thread, which
+    # may land on any pool thread. Calls are awaited one at a time, so sharing
+    # the connection across threads is safe.
+    conn = sqlite3.connect(path, timeout=5, check_same_thread=False)
     conn.execute(_SCHEMA)
     return conn
 
