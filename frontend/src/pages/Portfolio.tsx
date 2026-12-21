@@ -1433,9 +1433,6 @@ export function Portfolio() {
       <div
         data-testid="portfolio-pane"
         className="flex flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]"
-        // Never taller than the screen under the top bar: a long tab scrolls
-        // inside the pane, its headers in view, instead of stretching the page.
-        style={{ maxHeight: "calc(100vh - 6rem)" }}
       >
         <PaneToggleBar
           expanded={paneOpen}
@@ -1491,7 +1488,10 @@ export function Portfolio() {
                 a toggle, not a route change, and the balance table is expensive
                 to rebuild. Deferring the mount buys nothing — the queries behind
                 Positions run at page level anyway, for the tab badge. */}
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            {/* About six rows tall, under the column headers and a tab's info
+                strip: the rest scrolls inside the pane, its headers in view,
+                rather than stretching the page. */}
+            <div className="max-h-56 overflow-auto">
               <div style={{ display: tab === "assets" ? undefined : "none" }}>
                 {connectors.length === 0 ? (
                   <p className="py-3 text-center text-[var(--color-text-muted)]">No balances found</p>
