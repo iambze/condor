@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Area,
   AreaChart,
@@ -32,6 +33,7 @@ import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { PeriodMenu } from "@/components/ui/PeriodMenu";
 import { Stat } from "@/components/ui/Stat";
 import { isForbidden } from "@/lib/admin-api";
 import { formatDuration } from "@/lib/formatters";
@@ -39,6 +41,8 @@ import {
   type DockerAction,
   HOST_KEY,
   type HostContainer,
+  type HostHistory,
+  type HostHistoryPeriod,
   type HostSnapshot,
   type MaintenanceDecision,
   TONE_COLOR,
@@ -55,14 +59,55 @@ const LIVE_POINTS = 200;
 interface LivePoint {
   t: number;
   label: string;
-  cpu: number;
-  mem: number;
-  swap: number;
-  load1: number;
-  rx: number;
-  tx: number;
-  read: number;
-  write: number;
+  cpu: number | null;
+  /** Peak CPU in the bucket: recorded history only, the live series has none. */
+  cpu_max?: number | null;
+  mem: number | null;
+  swap: number | null;
+  load1: number | null;
+  rx: number | null;
+  tx: number | null;
+  read: number | null;
+  write: number | null;
+}
+
+/**
+ * The charts' periods. `LIVE` is the browser-side series from the page's own
+ * poll; the others read what `condor/host_history.py` recorded. Keys match
+ * Portfolio's, so `?period=1W` means the same on both pages.
+ */
+const CHART_PERIODS = ["LIVE", "12H", "1D", "1W", "1M"] as const;
+type ChartPeriod = (typeof CHART_PERIODS)[number];
+const DEFAULT_CHART_PERIOD: ChartPeriod = "1D";
+const CHART_PERIOD_LABELS: Record<ChartPeriod, string> = {
+  LIVE: "Live",
+  "12H": "12h",
+  "1D": "24h",
+  "1W": "7D",
+  "1M": "30D",
+};
+const chartPeriodLabel = (p: ChartPeriod) => CHART_PERIOD_LABELS[p];
+function isChartPeriod(p: string | null): p is ChartPeriod {
+  return !!p && (CHART_PERIODS as readonly string[]).includes(p);
+}
+/** Recorded history only gains a row a minute: no point polling faster. */
+const HISTORY_POLL_MS = 60_000;
+
+function bucketPhrase(sec: number): string {
+  return sec < 3600 ? `${sec / 60} min` : `${sec / 3600} h`;
+}
+
+/** Recorded buckets as chart points; the x labels follow the window's length. */
+function historyPoints(h: HostHistory): LivePoint[] {
+  const multiDay = h.window_sec > 86400;
+  return h.points.map((p) => {
+    const d = new Date(p.t * 1000);
+    const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return {
+      ...p,
+      label: multiDay ? `${d.toLocaleDateString([], { day: "2-digit", month: "2-digit" })} ${time}` : time,
+    };
+  });
 }
 
 const STATUS_TONE: Record<HostSnapshot["status"], BadgeTone> = {
@@ -123,7 +168,7 @@ function ChartTip({
   fmt,
 }: {
   active?: boolean;
-  payload?: { name: string; value: number; color: string }[];
+  payload?: { name: string; value: number | null; color: string }[];
   label?: string;
   fmt: (v: number) => string;
 }) {
@@ -137,11 +182,19 @@ function ChartTip({
             <span className="h-2 w-2 rounded-full" style={{ background: p.color }} />
             {p.name}
           </span>
-          <span className="font-medium tabular-nums text-[var(--color-text)]">{fmt(p.value)}</span>
+          <span className="font-medium tabular-nums text-[var(--color-text)]">{p.value === null ? "—" : fmt(p.value)}</span>
         </div>
       ))}
     </div>
   );
+}
+
+interface ChartSeries {
+  key: keyof LivePoint;
+  name: string;
+  color: string;
+  /** Drawn as a thin dashed line (the CPU peak over the plain average). */
+  dashed?: boolean;
 }
 
 function LiveChart({
@@ -150,17 +203,20 @@ function LiveChart({
   fmt,
   domain,
   area = false,
+  pending = "Collecting samples…",
 }: {
   data: LivePoint[];
-  series: { key: keyof LivePoint; name: string; color: string }[];
+  series: ChartSeries[];
   fmt: (v: number) => string;
   domain?: [number, number];
   area?: boolean;
+  /** What to say while there are fewer than two points to draw. */
+  pending?: string;
 }) {
   if (data.length < 2) {
     return (
-      <div className="flex h-44 items-center justify-center text-xs text-[var(--color-text-muted)]">
-        <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> Collecting samples…
+      <div className="flex h-44 items-center justify-center px-4 text-center text-xs text-[var(--color-text-muted)]">
+        <Loader2 className="mr-2 h-3.5 w-3.5 shrink-0 animate-spin" /> {pending}
       </div>
     );
   }
@@ -192,8 +248,9 @@ function LiveChart({
                 name={s.name}
                 stroke={s.color}
                 fill={s.color}
-                fillOpacity={0.15}
-                strokeWidth={1.5}
+                fillOpacity={s.dashed ? 0 : 0.15}
+                strokeWidth={s.dashed ? 1 : 1.5}
+                strokeDasharray={s.dashed ? "3 3" : undefined}
                 isAnimationActive={false}
                 dot={false}
               />
@@ -208,7 +265,8 @@ function LiveChart({
                 dataKey={s.key}
                 name={s.name}
                 stroke={s.color}
-                strokeWidth={1.5}
+                strokeWidth={s.dashed ? 1 : 1.5}
+                strokeDasharray={s.dashed ? "3 3" : undefined}
                 isAnimationActive={false}
                 dot={false}
               />
@@ -567,6 +625,31 @@ export function Host() {
   });
   const live = useLiveSeries(snap);
 
+  // The charts' period is a real address, as on Portfolio: the default clears
+  // the param, and a reload keeps what was picked.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawPeriod = searchParams.get("period");
+  const period: ChartPeriod = isChartPeriod(rawPeriod) ? rawPeriod : DEFAULT_CHART_PERIOD;
+  const setPeriod = (next: ChartPeriod) =>
+    setSearchParams(
+      (prev) => {
+        const q = new URLSearchParams(prev);
+        if (next === DEFAULT_CHART_PERIOD) q.delete("period");
+        else q.set("period", next);
+        return q;
+      },
+      { replace: true },
+    );
+  const recorded = period !== "LIVE";
+  const { data: history, error: historyError } = useQuery({
+    queryKey: ["host", "history", period],
+    queryFn: () => hostApi.getHistory(period as HostHistoryPeriod),
+    enabled: recorded,
+    refetchInterval: HISTORY_POLL_MS,
+    refetchIntervalInBackground: false,
+    retry: false,
+  });
+
   if (isForbidden(error)) {
     return (
       <Card>
@@ -594,6 +677,28 @@ export function Host() {
     null,
   );
   const down = docker.containers.filter((c) => c.state !== "running").length;
+
+  const chartData = recorded ? (history ? historyPoints(history) : []) : live;
+  const pending = !recorded
+    ? "Collecting samples…"
+    : historyError
+      ? `Could not load history: ${(historyError as Error).message}`
+      : !history
+        ? "Loading history…"
+        : history.first_ts === null
+          ? "No history yet: Condor records a point a minute from its start."
+          : `Recording since ${new Date(history.first_ts * 1000).toLocaleString()}: not enough points yet.`;
+  const span = recorded
+    ? `${chartPeriodLabel(period)}${history ? `, ${bucketPhrase(history.bucket_sec)} buckets` : ""}`
+    : "live, last 10 minutes";
+  const cpuSeries: ChartSeries[] = [
+    { key: "cpu", name: recorded ? "CPU (avg)" : "CPU", color: "var(--chart-series-1)" },
+    ...(recorded
+      ? [{ key: "cpu_max" as const, name: "CPU (peak)", color: "var(--chart-series-1)", dashed: true }]
+      : []),
+    { key: "mem", name: "RAM", color: "var(--chart-series-2)" },
+    { key: "swap", name: "Swap", color: "var(--chart-series-3)" },
+  ];
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
@@ -691,25 +796,23 @@ export function Host() {
         </Card>
       </div>
 
-      {/* Live charts */}
+      {/* Charts */}
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-medium text-[var(--color-text)]">
+          Charts <span className="font-normal text-[var(--color-text-muted)]">· {span}</span>
+        </h2>
+        <PeriodMenu period={period} periods={CHART_PERIODS} label={chartPeriodLabel} onChange={setPeriod} />
+      </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
-          <CardHeader title="CPU & memory" description="Live, last 10 minutes" />
-          <LiveChart
-            data={live}
-            fmt={pct}
-            domain={[0, 100]}
-            series={[
-              { key: "cpu", name: "CPU", color: "var(--chart-series-1)" },
-              { key: "mem", name: "RAM", color: "var(--chart-series-2)" },
-              { key: "swap", name: "Swap", color: "var(--chart-series-3)" },
-            ]}
-          />
+          <CardHeader title="CPU & memory" description={recorded ? "CPU average and peak per bucket" : "Live"} />
+          <LiveChart data={chartData} pending={pending} fmt={pct} domain={[0, 100]} series={cpuSeries} />
         </Card>
         <Card>
           <CardHeader title="Load average (1 min)" description={`${host.cpu_count} cores`} />
           <LiveChart
-            data={live}
+            data={chartData}
+            pending={pending}
             fmt={(v) => v.toFixed(2)}
             series={[{ key: "load1", name: "Load 1m", color: "var(--chart-series-1)" }]}
             area
@@ -718,7 +821,8 @@ export function Host() {
         <Card>
           <CardHeader title="Network" description="Throughput, all interfaces" />
           <LiveChart
-            data={live}
+            data={chartData}
+            pending={pending}
             fmt={rate}
             area
             series={[
@@ -730,7 +834,8 @@ export function Host() {
         <Card>
           <CardHeader title="Disk I/O" description="All block devices" />
           <LiveChart
-            data={live}
+            data={chartData}
+            pending={pending}
             fmt={rate}
             area
             series={[
