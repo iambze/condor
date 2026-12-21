@@ -1,4 +1,4 @@
-"""Hyperliquid's own record of closed trades, for the Trade page's Closed tab."""
+"""Hyperliquid's own record of closed trades and orders, for the Trade and Portfolio tabs."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["hyperliquid"])
 
 _CACHE_TTL = 30.0
-_cache: dict[tuple[str, int], tuple[float, list[dict]]] = {}
+_cache: dict[tuple[str, int | str], tuple[float, list[dict]]] = {}
 
 
 class WalletBody(BaseModel):
@@ -65,3 +65,21 @@ async def get_closed_trades(
         raise upstream_error("Failed to fetch closed trades from Hyperliquid", e)
     _cache[key] = (time.monotonic(), trades)
     return {"address": address, "trades": trades}
+
+
+@router.get("/servers/{name}/hyperliquid/order-history")
+async def get_order_history(name: str, user: WebUser = Depends(require_server_access)):
+    address = hyperliquid_fills.get_wallet(name)
+    if not address:
+        return {"address": "", "orders": []}
+    key = (name, "orders")
+    hit = _cache.get(key)
+    if hit and time.monotonic() - hit[0] < _CACHE_TTL:
+        return {"address": address, "orders": hit[1]}
+    try:
+        orders = await hyperliquid_fills.fetch_order_history(address)
+    except Exception as e:  # noqa: BLE001 - upstream is a public HTTP API
+        logger.warning("Hyperliquid order history fetch failed for %s: %s", name, e)
+        raise upstream_error("Failed to fetch order history from Hyperliquid", e)
+    _cache[key] = (time.monotonic(), orders)
+    return {"address": address, "orders": orders}
