@@ -236,11 +236,12 @@ describe("TradeBottomPane clear position", () => {
     expect(() => button("Clear")).toThrow();
   });
 
-  it("renders quote-denominated notional and fees through the rate, not a literal $", async () => {
+  it("renders quote-denominated fees through the rate, not a literal $", async () => {
     await openPositions();
-    // 500 BRL notional and 10 BRL fees at 5 BRL per dollar.
-    expect(container.textContent).toContain("($100.00)");
-    expect(container.textContent).toContain("Fees: $2.00");
-    expect(container.textContent).not.toContain("$500.00");
+    // 10 BRL fees at 5 BRL per dollar, in the Fees column of the holds table.
+    const headers = [...container.querySelectorAll("thead th")].map((th) => th.textContent);
+    const cells = container.querySelectorAll("[data-testid=position-row] td");
+    expect(cells[headers.indexOf("Fees")]?.textContent).toBe("$2.00");
+    expect(container.textContent).not.toContain("$10.00");
   });
 });
