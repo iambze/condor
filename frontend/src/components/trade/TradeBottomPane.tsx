@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronUp, ChevronDown, Loader2, Square, Trash2, Wallet, Clock, ArrowUpDown, ArrowUp, ArrowDown, ArrowRight } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { api, type ExecutorInfo, type ConsolidatedPosition } from "@/lib/api";
 import { ACTIVE_ORDERS_REFETCH_MS, sortActiveOrders } from "@/lib/activeOrders";
@@ -15,7 +15,6 @@ import {
   formatPriceSig,
   formatUsd,
   pnlColor,
-  pnlTextClass,
   isExecutorActive,
 } from "@/lib/formatters";
 import { stopKeepCopy } from "@/lib/executorStopCopy";
@@ -23,6 +22,8 @@ import { formatTimeLimit, readTripleBarrier } from "@/lib/tripleBarrier";
 import { executorsQuery } from "@/lib/queryClient";
 import { ConfirmDialog } from "@/components/agent/ConfirmDialog";
 import { ClosedTradesTab } from "./ClosedTradesTab";
+import { OrderHistoryTab } from "./OrderHistoryTab";
+import { HoldsTable } from "@/components/portfolio/PositionsTab";
 import { focusParam, tradeHref, type FocusSpec } from "@/lib/chartFocus";
 import { closedTradesQuery, rangeLabel } from "@/lib/closedTrades";
 import { TRADE_BOTTOM_PANE_KEY } from "@/lib/sessionState";
@@ -80,6 +81,13 @@ const CLOSED_TRADES_REFETCH_MS = 60_000;
 /** Link to a market's own Trade page, framing `focus` there when given. */
 function marketHref(connector: string, pair: string, focus?: FocusSpec): string {
   return tradeHref(connector, pair, focus);
+}
+
+/** What framing a position on the chart asks for; none for a flat one. */
+function positionFocusSpec(pos: ConsolidatedPosition): FocusSpec | null {
+  const side = pos.position_side;
+  if (!side || side.toLowerCase() === "flat") return null;
+  return { kind: "position", side };
 }
 
 const STRATEGY_LABELS: Record<string, string> = {
@@ -305,6 +313,7 @@ export function TradeBottomPane({
 }: TradeBottomPaneProps) {
   const { server } = useServer();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const containerRef = useRef<HTMLDivElement>(null);
   const controlled = expandedProp !== undefined;
   const [expandedOwn, setExpandedOwn] = useState(() => {
@@ -315,7 +324,7 @@ export function TradeBottomPane({
     if (controlled) onExpandedChange?.(!expandedProp);
     else setExpandedOwn((p) => !p);
   };
-  const [tab, setTab] = useState<"executors" | "positions" | "orders" | "closed">("executors");
+  const [tab, setTab] = useState<"executors" | "positions" | "orders" | "history" | "closed">("executors");
   // Hyperliquid's own closed-trade history, every pair on the wallet.
   const showClosed = connector.startsWith("hyperliquid");
   // Read here too, not only when the tab opens, so its label carries a count.
@@ -499,6 +508,9 @@ export function TradeBottomPane({
     ],
     [positions, elsewherePositions],
   );
+  // The positions of the market on screen: their rows frame on the chart and
+  // can be cleared; the others link to their own market.
+  const onScreenPositions = useMemo(() => new Set(positions), [positions]);
   const totalPnl = [...activeExecutors, ...elsewhereExecutors].reduce((sum, e) => sum + (e.pnl || 0), 0);
   const totalVolume = [...activeExecutors, ...elsewhereExecutors].reduce((sum, e) => sum + (e.volume || 0), 0);
 
@@ -618,6 +630,18 @@ export function TradeBottomPane({
               Open orders ({openOrders.length})
               {isLoadingOrders && <Loader2 className="ml-1 inline h-3 w-3 animate-spin" />}
             </button>
+            {showClosed && (
+              <button
+                onClick={() => setTab("history")}
+                className={`flex-1 px-3 py-1.5 text-[11px] font-medium transition-colors ${
+                  tab === "history"
+                    ? "border-b-2 border-[var(--color-primary)] text-[var(--color-primary)]"
+                    : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                }`}
+              >
+                Order history
+              </button>
+            )}
             {showClosed && (
               <button
                 onClick={() => setTab("closed")}
@@ -800,6 +824,9 @@ export function TradeBottomPane({
                 </tbody>
               </table>
             )}
+            {showClosed && tab === "history" && server && (
+              <OrderHistoryTab server={server} pair={pair} connector={connector} active />
+            )}
             {showClosed && tab === "closed" && server && (
               <ClosedTradesTab
                 server={server}
@@ -880,119 +907,47 @@ export function TradeBottomPane({
             )}
 
             {tab === "positions" && (
-              <div className="space-y-1 p-2">
-                {allPositions.length === 0 ? (
-                  <p className="py-3 text-center text-[var(--color-text-muted)]">
-                    No open positions
-                  </p>
-                ) : (
-                  allPositions.map(({ pos, onScreen }, i) => {
-                    const side = pos.position_side?.toLowerCase();
-                    const isBuy = side === "long" || side === "buy";
-                    const isFlat = side === "flat";
-                    const posKey = `${pos.connector_name}:${pos.trading_pair}:${pos.position_side}`;
-                    const isClearing = clearingPositions.has(posKey);
-                    const spec: FocusSpec | null = pos.position_side ? { kind: "position", side: pos.position_side } : null;
-                    const clickable = onScreen && !isFlat && !!spec && !!onFocusSelect;
-                    const isSelected = clickable && selectedFocus === focusParam(spec!);
+              allPositions.length === 0 ? (
+                <p className="py-3 text-center text-[var(--color-text-muted)]">No open positions</p>
+              ) : (
+                <HoldsTable
+                  compact
+                  holds={allPositions.map((p) => p.pos)}
+                  formatValue={formatValueDetailed}
+                  formatPnlValue={formatPnlValue}
+                  linkPair={(pos) => !onScreenPositions.has(pos)}
+                  rowTestId={(pos) => (onScreenPositions.has(pos) ? "position-row" : "position-row-elsewhere")}
+                  isSelected={(pos) => {
+                    const spec = positionFocusSpec(pos);
+                    return onScreenPositions.has(pos) && !!spec && selectedFocus === focusParam(spec);
+                  }}
+                  onRowClick={(pos) => {
+                    const spec = positionFocusSpec(pos);
+                    if (onScreenPositions.has(pos)) {
+                      if (spec && onFocusSelect) onFocusSelect(spec);
+                    } else {
+                      navigate(marketHref(pos.connector_name, pos.trading_pair, spec ?? undefined));
+                    }
+                  }}
+                  renderActions={(pos) => {
+                    if (!onScreenPositions.has(pos)) return null;
+                    const isClearing = clearingPositions.has(`${pos.connector_name}:${pos.trading_pair}:${pos.position_side}`);
                     return (
-                      <div
-                        key={`${pos.source}-${pos.connector_name}-${pos.trading_pair}-${pos.position_side}-${pos.controller_id}-${i}`}
-                        data-testid={onScreen ? "position-row" : "position-row-elsewhere"}
-                        onClick={() => clickable && onFocusSelect!(spec!)}
-                        className={`rounded border px-2.5 py-1.5 ${
-                          isSelected
-                            ? "border-[var(--color-primary)] bg-[var(--color-primary-fill)]/10"
-                            : "border-[var(--color-border)]/50 bg-[var(--color-bg)]"
-                        } ${clickable ? "cursor-pointer hover:bg-[var(--color-surface-hover)]/50" : ""}`}
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleClearPosition(pos);
+                        }}
+                        disabled={isClearing}
+                        className="rounded p-0.5 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-red)]/20 hover:text-[var(--color-red)] disabled:opacity-50"
+                        title="Clear position"
                       >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <span className={`rounded px-1 py-0.5 text-[9px] font-bold ${
-                              isFlat
-                                ? "bg-[var(--color-text-muted)]/20 text-[var(--color-text-muted)]"
-                                : isBuy
-                                  ? "bg-[var(--color-green)]/20 text-[var(--color-green)]"
-                                  : "bg-[var(--color-red)]/20 text-[var(--color-red)]"
-                            }`}>
-                              {pos.position_side?.toUpperCase() ?? "—"}
-                            </span>
-                            {onScreen ? (
-                              <span className="text-[11px] text-[var(--color-text)]">{pos.trading_pair}</span>
-                            ) : (
-                              <Link
-                                to={marketHref(pos.connector_name, pos.trading_pair, spec ?? undefined)}
-                                className="text-[11px] text-[var(--color-primary)] hover:underline"
-                              >
-                                {pos.trading_pair}
-                              </Link>
-                            )}
-                            <span className="text-[10px] text-[var(--color-text-muted)]">{pos.connector_name}</span>
-                            {pos.pool_scoped === false && (
-                              <span
-                                className="rounded border border-[var(--color-border)] px-1 py-0.5 text-[9px] text-[var(--color-text-muted)]"
-                                title="Held from a swap, which the aggregator routed itself — this is a position in the pair, not in this pool."
-                              >
-                                any pool
-                              </span>
-                            )}
-                            <div className="text-[11px]">
-                              <span className="text-[var(--color-text)]">{Math.abs(pos.amount).toFixed(4)}</span>
-                              <span className="ml-1 text-[var(--color-text-muted)]">
-                                ({fmtAmt(pos.notional_value ?? Math.abs(pos.amount) * pos.entry_price)})
-                              </span>
-                              <span className="ml-1.5 text-[var(--color-text-muted)]">@ {formatPriceSig(pos.entry_price)}</span>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-3 text-[11px]">
-                            {!isFlat && (
-                              <span className="text-[var(--color-text-muted)]">
-                                Now: {formatPriceSig(pos.current_price)}
-                              </span>
-                            )}
-                            {pos.leverage > 1 && (
-                              <span className="text-[10px] text-[var(--color-text-muted)]">{pos.leverage}x</span>
-                            )}
-                            <span className={`font-mono font-medium ${pnlTextClass(pos.unrealized_pnl)}`}>
-                              {fmtPnl(pos.unrealized_pnl)}
-                            </span>
-                            {onScreen && (
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleClearPosition(pos);
-                                }}
-                                disabled={isClearing}
-                                className="rounded p-0.5 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-red)]/20 hover:text-[var(--color-red)] disabled:opacity-50"
-                                title="Clear position"
-                              >
-                                {isClearing ? (
-                                  <Loader2 className="h-3 w-3 animate-spin" />
-                                ) : (
-                                  <Trash2 className="h-3 w-3" />
-                                )}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        <div className="mt-1 flex items-center gap-3 text-[10px] text-[var(--color-text-muted)]">
-                          <span>
-                            Realized: <span className={`font-mono ${pnlTextClass(pos.realized_pnl)}`}>
-                              {fmtPnl(pos.realized_pnl)}
-                            </span>
-                          </span>
-                          <span>
-                            Fees: <span className="font-mono">{fmtAmt(Math.abs(pos.cum_fees))}</span>
-                          </span>
-                          {pos.executor_count > 0 && (
-                            <span>{pos.executor_count} executor{pos.executor_count !== 1 ? "s" : ""}</span>
-                          )}
-                        </div>
-                      </div>
+                        {isClearing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
+                      </button>
                     );
-                  })
-                )}
-              </div>
+                  }}
+                />
+              )
             )}
           </div>
         </div>
