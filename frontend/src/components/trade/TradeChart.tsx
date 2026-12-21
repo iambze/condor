@@ -187,8 +187,9 @@ export function TradeChart({
   const chartModuleRef = useRef<typeof import("lightweight-charts") | null>(null);
   const chartRef = useRef<import("lightweight-charts").IChartApi | null>(null);
   const seriesRef = useRef<import("lightweight-charts").ISeriesApi<"Candlestick"> | null>(null);
-  // Price levels of the selected executor (entry, SL, TP, limit…). The series'
-  // autoscale widens to include them, so a selection is shown whole.
+  // Price levels the autoscale fits: the selection's and every running
+  // executor's price lines (entry, SL, TP, limit…). The series
+  // autoscale widens to include them, so a drawn line never leaves the scale.
   const frameLevelsRef = useRef<number[]>([]);
   // Exact price under the pointer, never snapped to the hovered candle's close:
   // the crosshair is free vertically, so this is the price the axis label shows
@@ -1105,6 +1106,21 @@ export function TradeChart({
   );
   const frameTargetRef = useRef<FrameTarget | null>(null);
   frameTargetRef.current = frameTarget;
+  // Every level the autoscale must fit: the selection's, plus the full-width
+  // price lines drawn for running executors (entry, SL, TP…). Those lines are
+  // on screen whether or not anything is selected, so a range switch must not
+  // push a TP off the scale just because the candles of that window stop short.
+  const scaleLevels = useMemo(() => {
+    const out = new Set<number>(frameTarget?.levels ?? []);
+    for (const overlay of filteredOverlays ?? []) {
+      const status = overlay.status?.toLowerCase();
+      if (status !== "running" && status !== "active") continue;
+      for (const pl of overlay.priceLines) if (Number.isFinite(pl.price) && pl.price > 0) out.add(pl.price);
+    }
+    return [...out].sort((a, b) => a - b);
+  }, [frameTarget, filteredOverlays]);
+  const scaleLevelsRef = useRef<number[]>(scaleLevels);
+  scaleLevelsRef.current = scaleLevels;
   // Key of a selection whose time frame still waits for older candles.
   const pendingFrameRef = useRef<string | null>(null);
 
@@ -1117,7 +1133,7 @@ export function TradeChart({
     const bars = drawnRef.current?.bars ?? [];
     const range = selectionLogicalRange(bars.map((b) => b.timestamp), target.timeRange, lookbackRef.current);
     if (!range) return false;
-    applyFrameLevels(target.levels);
+    applyFrameLevels(scaleLevelsRef.current);
     chart.priceScale("right").applyOptions({ autoScale: true });
     chart.timeScale().setVisibleLogicalRange(range);
     const start = target.timeRange.start > 1e12 ? target.timeRange.start / 1000 : target.timeRange.start;
@@ -1152,19 +1168,19 @@ export function TradeChart({
     if (!frameTarget) {
       lastZoomedIdRef.current = null;
       pendingFrameRef.current = null;
-      if (frameLevelsRef.current.length) applyFrameLevels([]);
+      if (frameLevelsRef.current.join() !== scaleLevels.join()) applyFrameLevels(scaleLevels);
       return;
     }
     if (lastZoomedIdRef.current === frameTarget.key) {
       // Same selection, refreshed data (a trailing stop moved…): keep the
       // levels current without touching the view.
-      if (frameLevelsRef.current.join() !== frameTarget.levels.join()) applyFrameLevels(frameTarget.levels);
+      if (frameLevelsRef.current.join() !== scaleLevels.join()) applyFrameLevels(scaleLevels);
       return;
     }
     if (frameSelection()) lastZoomedIdRef.current = frameTarget.key;
     // No candles drawn yet: the first reload frames it.
     else pendingFrameRef.current = frameTarget.key;
-  }, [frameTarget, chartReady, frameSelection]);
+  }, [frameTarget, scaleLevels, chartReady, frameSelection]);
 
   // Keep overlaysRef in sync for tooltip
   useEffect(() => {
