@@ -438,6 +438,23 @@ describe("Portfolio token table", () => {
   });
 });
 
+describe("Portfolio pane", () => {
+  const toggle = () => container.querySelector<HTMLButtonElement>('[data-testid="portfolio-pane-toggle"]')!;
+
+  it("opens unfolded, folds on its bar, and remembers it", async () => {
+    localStorage.removeItem("condor_portfolio_pane");
+    await render("/portfolio");
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(button("Assets")).toBeDefined();
+
+    await click(toggle());
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(button("Assets")).toBeUndefined();
+    expect(localStorage.getItem("condor_portfolio_pane")).toBe("0");
+    localStorage.removeItem("condor_portfolio_pane");
+  });
+});
+
 describe("Portfolio Orders tab", () => {
   it("counts and lists open orders from every connector", async () => {
     calls.getActiveOrders.mockResolvedValue({
@@ -459,7 +476,7 @@ describe("Portfolio Orders tab", () => {
     });
     await render("/portfolio?tab=orders");
 
-    expect(button("Orders")?.textContent).toContain("(1)");
+    expect(button("Open orders")?.textContent).toContain("(1)");
     const link = [...container.querySelectorAll("a")].find((a) => a.textContent === "UNI-USD");
     expect(link?.getAttribute("href")).toBe("/trade?connector=hyperliquid_perpetual&pair=UNI-USD&focus=order%3Ao1");
     // Read-only: no cancel control on the Portfolio.
