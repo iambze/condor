@@ -196,3 +196,121 @@ def closed_trades(fills: list[dict]) -> list[dict]:
 async def fetch_closed_trades(address: str, days: int = 90) -> list[dict]:
     start = int(time.time() * 1000) - max(1, days) * DAY_MS
     return closed_trades(await fetch_fills(address, start))
+
+
+# ── Order history ──
+
+_STATUS_LABELS = {
+    "open": "Open",
+    "filled": "Filled",
+    "canceled": "Canceled",
+    "triggered": "Triggered",
+    "rejected": "Rejected",
+    "marginCanceled": "Canceled (margin)",
+    "perpMarginRejected": "Rejected (margin)",
+    "reduceOnlyCanceled": "Canceled (reduce only)",
+    "reduceOnlyRejected": "Rejected (reduce only)",
+    "selfTradeCanceled": "Canceled (self trade)",
+    "siblingFilledCanceled": "Canceled (sibling filled)",
+    "liquidatedCanceled": "Canceled (liquidated)",
+    "scheduledCancel": "Canceled (scheduled)",
+    "tickRejected": "Rejected (tick size)",
+    "minTradeNtlRejected": "Rejected (min value)",
+    "iocCancelRejected": "Rejected (IOC, no fill)",
+    "badAloPxRejected": "Rejected (post only)",
+}
+
+
+def _status_label(status: str) -> str:
+    if status in _STATUS_LABELS:
+        return _STATUS_LABELS[status]
+    # camelCase → "Camel case", for any status added upstream later.
+    words = re.sub(r"(?<!^)(?=[A-Z])", " ", status).lower()
+    return words[:1].upper() + words[1:]
+
+
+def _direction(order: dict, spot: bool) -> str:
+    buy = order.get("side") == "B"
+    if spot:
+        return "Buy" if buy else "Sell"
+    if order.get("reduceOnly") or order.get("isPositionTpsl"):
+        return "Close Short" if buy else "Close Long"
+    return "Long" if buy else "Short"
+
+
+def _order_row(entry: dict) -> dict | None:
+    order = entry.get("order") or {}
+    coin = str(order.get("coin") or "")
+    if not coin:
+        return None
+    spot = coin.startswith("@") or "/" in coin
+    orig = abs(_num(order.get("origSz")))
+    remaining = abs(_num(order.get("sz")))
+    status = str(entry.get("status") or "")
+    price = _num(order.get("limitPx"))
+    trigger = str(order.get("triggerCondition") or "")
+    children = [_order_row({"order": c, "status": status}) for c in order.get("children") or []]
+    return {
+        "oid": order.get("oid"),
+        "time": int(_num(order.get("timestamp"))),
+        "status_time": int(_num(entry.get("statusTimestamp"))),
+        "coin": coin,
+        "trading_pair": None if spot else f"{coin}-USD",
+        "type": str(order.get("orderType") or ""),
+        "tif": order.get("tif"),
+        "direction": _direction(order, spot),
+        "size": orig,
+        "filled_size": max(0.0, orig - remaining),
+        "price": price,
+        "value": orig * price,
+        "reduce_only": bool(order.get("reduceOnly")),
+        "trigger": "" if trigger in ("", "N/A") else trigger,
+        "tpsl": [
+            {"type": c["type"], "trigger": c["trigger"] or f"{c['price']:g}"}
+            for c in children
+            if c is not None
+        ],
+        "status": status,
+        "status_label": _status_label(status),
+    }
+
+
+def _entry_rank(entry: dict) -> tuple[float, bool]:
+    # An IOC order is ``open`` and ``filled`` in the same millisecond: at a tie
+    # the final status wins over ``open``.
+    return (_num(entry.get("statusTimestamp")), entry.get("status") != "open")
+
+
+def order_history(entries: list[dict]) -> list[dict]:
+    """One row per order, its latest status, newest first.
+
+    ``historicalOrders`` returns an entry per status change (an order shows up
+    ``open``, then ``canceled``), so only the most recent entry of each order
+    is kept -- which is what Hyperliquid's own Order History shows.
+    """
+    latest: dict[Any, dict] = {}
+    for entry in entries:
+        oid = (entry.get("order") or {}).get("oid")
+        if oid is None:
+            continue
+        prev = latest.get(oid)
+        if prev is None or _entry_rank(entry) > _entry_rank(prev):
+            latest[oid] = entry
+    rows = [r for r in (_order_row(e) for e in latest.values()) if r is not None]
+    rows.sort(key=lambda r: (r["time"], r["status_time"]), reverse=True)
+    return rows
+
+
+async def fetch_order_history(address: str, session: aiohttp.ClientSession | None = None) -> list[dict]:
+    """Hyperliquid's ``historicalOrders`` (its most recent 2 000), shaped by :func:`order_history`."""
+    own = session is None
+    session = session or aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20))
+    try:
+        payload = {"type": "historicalOrders", "user": address}
+        async with session.post(INFO_URL, json=payload) as resp:
+            resp.raise_for_status()
+            raw = await resp.json(content_type=None)
+    finally:
+        if own:
+            await session.close()
+    return order_history(raw if isinstance(raw, list) else [])

@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   History,
+  ScrollText,
   Wallet,
   BarChart3,
   Layers,
@@ -22,6 +23,7 @@ import { PeriodMenu } from "@/components/ui/PeriodMenu";
 import { OrdersTab } from "@/components/portfolio/OrdersTab";
 import { PositionsTab } from "@/components/portfolio/PositionsTab";
 import { ClosedTradesTab } from "@/components/trade/ClosedTradesTab";
+import { OrderHistoryTab } from "@/components/trade/OrderHistoryTab";
 import { useLpPositions } from "@/hooks/useLpPositions";
 import { useRates } from "@/hooks/useRates";
 import { useServer } from "@/hooks/useServer";
@@ -1044,9 +1046,9 @@ function PortfolioEvolution({
 
 // ── Main Portfolio Page ──
 
-/** Assets is what you hold; Positions is what you are in; Orders is what is resting; Closed trades is what is done. */
-type PortfolioTab = "assets" | "positions" | "orders" | "closed";
-const PORTFOLIO_TABS: readonly string[] = ["positions", "orders", "closed"];
+/** Assets is what you hold; Positions is what you are in; Orders is what is resting; Order history is every order sent; Closed trades is what is done. */
+type PortfolioTab = "assets" | "positions" | "orders" | "history" | "closed";
+const PORTFOLIO_TABS: readonly string[] = ["positions", "orders", "history", "closed"];
 
 export function Portfolio() {
   const { server } = useServer();
@@ -1384,6 +1386,7 @@ export function Portfolio() {
             icon: ListOrdered,
             count: isLoadingOrders ? null : openOrders.length,
           },
+          { key: "history" as const, label: "Order history", icon: ScrollText, count: null },
           {
             key: "closed" as const,
             label: "Closed trades",
@@ -1457,6 +1460,12 @@ export function Portfolio() {
 
       <div style={{ display: tab === "orders" ? undefined : "none" }}>
         <OrdersTab orders={openOrders} isLoading={isLoadingOrders} error={ordersData?.error} />
+      </div>
+
+      <div style={{ display: tab === "history" ? undefined : "none" }}>
+        <div className="overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]">
+          <OrderHistoryTab server={server!} pair="" connector="" active={tab === "history"} />
+        </div>
       </div>
 
       <div style={{ display: tab === "closed" ? undefined : "none" }}>
