@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Loader2 } from "lucide-react";
@@ -10,9 +9,6 @@ import { HyperliquidWalletForm } from "./HyperliquidWalletForm";
 
 const REFETCH_MS = 60_000;
 const PERP_CONNECTOR = "hyperliquid_perpetual";
-/** Rows shown at first and added by each "Show more". Display only: the data read is unchanged. */
-export const ORDER_HISTORY_PAGE = 50;
-
 function fmtDate(ms: number): string {
   const d = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -55,7 +51,6 @@ interface Props {
 
 /** Hyperliquid's own Order History: one row per order, its latest status, every pair on the wallet. */
 export function OrderHistoryTab({ server, pair, connector, active }: Props) {
-  const [shown, setShown] = useState(ORDER_HISTORY_PAGE);
   const { data, isLoading, error } = useQuery({
     ...orderHistoryQuery(server),
     enabled: !!server && active,
@@ -82,7 +77,7 @@ export function OrderHistoryTab({ server, pair, connector, active }: Props) {
   const TH = "px-3 py-1.5 font-medium whitespace-nowrap";
   const TD = "px-3 py-1.5 whitespace-nowrap";
   return (
-    <div className="overflow-x-auto">
+    <div>
       <p
         data-testid="order-history-summary"
         className="flex gap-4 border-b border-[var(--color-border)] px-3 py-1 text-[10px] text-[var(--color-text-muted)]"
@@ -111,7 +106,7 @@ export function OrderHistoryTab({ server, pair, connector, active }: Props) {
           </tr>
         </thead>
         <tbody>
-          {orders.slice(0, shown).map((o) => {
+          {orders.map((o) => {
             const onScreen = !!o.trading_pair && o.trading_pair === pair && connector === PERP_CONNECTOR;
             return (
               <tr
@@ -155,16 +150,6 @@ export function OrderHistoryTab({ server, pair, connector, active }: Props) {
           })}
         </tbody>
       </table>
-      {orders.length > shown && (
-        <button
-          type="button"
-          data-testid="order-history-show-more"
-          onClick={() => setShown((n) => n + ORDER_HISTORY_PAGE)}
-          className="w-full py-2 text-[11px] font-medium text-[var(--color-primary)] hover:bg-[var(--color-primary-fill)]/5"
-        >
-          Show more ({Math.min(ORDER_HISTORY_PAGE, orders.length - shown)} of {orders.length - shown} left)
-        </button>
-      )}
     </div>
   );
 }

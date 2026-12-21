@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { HyperliquidHistoricalOrder } from "@/lib/api";
 
-import { ORDER_HISTORY_PAGE, OrderHistoryTab } from "./OrderHistoryTab";
+import { OrderHistoryTab } from "./OrderHistoryTab";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -95,16 +95,12 @@ afterEach(() => {
 });
 
 describe("OrderHistoryTab", () => {
-  it("shows the first 50 orders, then 50 more on demand", async () => {
-    const orders = Array.from({ length: ORDER_HISTORY_PAGE + 7 }, (_, i) => order({ oid: i + 1 }));
+  it("lists every order at once: the pane scrolls, it does not page", async () => {
+    const orders = Array.from({ length: 57 }, (_, i) => order({ oid: i + 1 }));
     getHistory.mockResolvedValue({ address: ADDRESS, orders });
     await mount();
-    expect(rows()).toHaveLength(ORDER_HISTORY_PAGE);
-    const more = container.querySelector("[data-testid=order-history-show-more]") as HTMLButtonElement;
-    expect(more.textContent).toBe("Show more (7 of 7 left)");
-    await act(async () => more.click());
-    expect(rows()).toHaveLength(ORDER_HISTORY_PAGE + 7);
-    expect(container.querySelector("[data-testid=order-history-show-more]")).toBeNull();
+    expect(rows()).toHaveLength(57);
+    expect(container.textContent).not.toContain("Show more");
   });
 
   it("reads like Hyperliquid's row, and links an order on another market", async () => {
