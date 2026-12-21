@@ -11,12 +11,13 @@ Callbacks: ``config_backup`` (status), ``config_backup_run``, ``config_backup_lo
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
 from condor import backup
+from condor.display_time import format_user_time
 from config_manager import get_config_manager
 from utils.telegram_formatters import escape_markdown_v2
 
@@ -67,7 +68,7 @@ def format_status(st: dict) -> str:
     commit = repo.get("last_commit")
     if commit:
         lines.append(
-            f"Last commit: `{e(commit['hash'])}` {e(commit['date'][:16].replace('T', ' '))}"
+            f"Last commit: `{e(commit['hash'])}` {e(format_user_time(commit['date']) or commit['date'][:16].replace('T', ' '))}"
         )
     if repo.get("remote"):
         lines.append(f"Repo: {e(repo['remote'])}")
@@ -148,7 +149,7 @@ async def handle_backup_callback(
     elif data == "config_backup_log":
         lines = backup.log_tail(20) or ["(empty log)"]
         body = _code("\n".join(lines)[-3500:])
-        stamp = datetime.now().strftime("%H:%M")
+        stamp = format_user_time(datetime.now(timezone.utc), fmt="%H:%M")
         await query.edit_message_text(
             f"📜 *Backup log* \\(last 20 lines, {escape_markdown_v2(stamp)}\\)\n```\n{body}\n```",
             parse_mode="MarkdownV2",
