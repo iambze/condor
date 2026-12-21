@@ -55,6 +55,55 @@ def _normalize_position(pos: dict, source: str, source_name: str) -> dict:
     }
 
 
+def _side(pos: dict) -> str:
+    """LONG / SHORT for a raw or normalized row; the sign of the size decides
+    when the row does not say."""
+    side = str(pos.get("position_side") or pos.get("side") or "").upper()
+    if side in ("LONG", "SHORT"):
+        return side
+    amount = pos.get("net_amount_base") or pos.get("amount") or 0
+    try:
+        amount = float(amount)
+    except (TypeError, ValueError):
+        return ""
+    return "LONG" if amount > 0 else "SHORT" if amount < 0 else ""
+
+
+def _is_live_perp(connector: str) -> bool:
+    return "perpetual" in connector and "paper_trade" not in connector
+
+
+def _drop_phantom_holds(held: list[dict], exchange: list[dict]) -> list[dict]:
+    """Drop held perp rows the exchange contradicts.
+
+    The held summary is bookkeeping: a market close that ends POSITION_HOLD
+    against a fill the API never booked (an executor killed SYSTEM_CLEANUP,
+    then flattened and reopened) leaves a held row on the wrong side, or one
+    that outlives the trade. On a live perp the exchange's own book is the
+    truth, so a held row with no open position on the exchange, or on the
+    other side, is a phantom -- and if it is kept it also hides the real
+    position, since the exchange row is deduped against it.
+    """
+    live = {
+        (p.get("connector_name") or "", p.get("trading_pair") or ""): _side(p)
+        for p in exchange
+        if isinstance(p, dict)
+    }
+    kept = []
+    for row in held:
+        market = (row["connector_name"], row["trading_pair"])
+        if _is_live_perp(row["connector_name"]) and live.get(market) != _side(row):
+            logger.warning(
+                "Ignoring phantom held position %s %s %s (exchange: %s)",
+                *market,
+                _side(row) or "?",
+                live.get(market) or "flat",
+            )
+            continue
+        kept.append(row)
+    return kept
+
+
 @router.get("/servers/{name}/positions")
 async def get_consolidated_positions(
     name: str,
@@ -132,10 +181,10 @@ async def get_consolidated_positions(
         # live perp trade had no row on the Positions views at all.
         try:
             client = await cm.get_client(name)
-            return await fetch_positions(client)
+            return await fetch_positions(client, strict=True)
         except Exception as e:
             logger.warning("Failed to fetch exchange positions from '%s': %s", name, e)
-            return []
+            return None
 
     exec_raw, bot_raw, exch_raw = await asyncio.gather(
         fetch_executor_positions(),
@@ -143,11 +192,16 @@ async def get_consolidated_positions(
         fetch_exchange_positions(),
     )
 
+    exchange_ok = exch_raw is not None
+    exch_raw = exch_raw or []
+
     executor_positions = [
         _normalize_position(pos, "executor", "Executor")
         for pos in exec_raw
         if isinstance(pos, dict)
     ]
+    if exchange_ok:
+        executor_positions = _drop_phantom_holds(executor_positions, exch_raw)
 
     bot_positions = [
         _normalize_position(pos, "bot", source_name) for pos, source_name in bot_raw
