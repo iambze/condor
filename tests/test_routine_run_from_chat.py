@@ -88,6 +88,9 @@ def project(tmp_path, monkeypatch):
 
     monkeypatch.setattr(mcp_routines.settings, "active_server", "srv")
     monkeypatch.setattr(mcp_routines.settings, "agent_slug", "")
+    # Not the session the suite happens to run in (CONDOR_SESSION_KEY is set
+    # when pytest is launched from a Condor chat).
+    monkeypatch.setattr(mcp_routines.settings, "session_key", "")
     monkeypatch.setattr(mcp_routines, "_POLL_INTERVAL", 0)
     return tmp_path
 
