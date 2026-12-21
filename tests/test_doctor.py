@@ -71,12 +71,16 @@ def test_connection_hint_recognizes_an_auth_failure():
     assert "username/password" in hint
 
 
-def test_connection_hint_points_at_docker_for_a_local_host():
+def test_connection_hint_points_at_docker_for_a_local_host(monkeypatch):
+    # The host's .env may enable Tailscale; these hints are the non-Tailscale ones.
+    monkeypatch.setattr(config_module, "USE_TAILSCALE", False)
     hint = doctor._connection_hint("localhost", Exception("Connection refused"))
     assert "docker compose ps" in hint
 
 
-def test_connection_hint_is_generic_for_a_remote_host():
+def test_connection_hint_is_generic_for_a_remote_host(monkeypatch):
+    # The host's .env may enable Tailscale; these hints are the non-Tailscale ones.
+    monkeypatch.setattr(config_module, "USE_TAILSCALE", False)
     hint = doctor._connection_hint("some-remote-host", Exception("Connection refused"))
     assert "docker compose ps" not in hint
     assert "firewall" in hint
