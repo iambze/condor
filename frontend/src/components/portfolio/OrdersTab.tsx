@@ -1,4 +1,3 @@
-import { ListOrdered } from "lucide-react";
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 
@@ -26,72 +25,64 @@ export function OrdersTab({
 
   if (sorted.length === 0) {
     return (
-      <div className="flex flex-col items-center gap-2 py-16 text-[var(--color-text-muted)]">
-        <ListOrdered className="h-10 w-10" />
-        <p>
-          {isLoading
-            ? "Loading open orders…"
-            : error
-              ? "Could not read open orders from the API"
-              : "No open orders"}
-        </p>
-      </div>
+      <p className="py-3 text-center text-[var(--color-text-muted)]">
+        {isLoading
+          ? "Loading open orders…"
+          : error
+            ? "Could not read open orders from the API"
+            : "No open orders"}
+      </p>
     );
   }
 
-  const th =
-    "px-4 py-3 text-xs font-medium uppercase tracking-wider text-[var(--color-text-muted)] whitespace-nowrap";
+  // The Trade pane's dense rows: the Portfolio shows this tab in the same pane.
+  const th = "px-3 py-1.5 font-medium whitespace-nowrap";
+  const td = "px-3 py-1.5 whitespace-nowrap";
   return (
-    <div className="overflow-x-auto rounded-lg border border-[var(--color-border)]">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface)]">
-            <th className={`${th} text-left`}>Pair</th>
-            <th className={`${th} text-left`}>Market</th>
-            <th className={`${th} text-left`}>Side</th>
-            <th className={`${th} text-left`}>Type</th>
-            <th className={`${th} text-right`}>Price</th>
-            <th className={`${th} text-right`}>Filled / Amount</th>
-            <th className={`${th} text-right`}>Value</th>
-            <th className={`${th} text-right`}>Age</th>
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((o) => {
-            const isBuy = o.trade_type === "BUY";
-            const created = o.created_at ? Date.parse(o.created_at) / 1000 : 0;
-            return (
-              <tr key={o.order_id} className="border-b border-[var(--color-border)]/40 last:border-0">
-                <td className="px-4 py-2.5 whitespace-nowrap">
-                  <Link
-                    to={tradeHref(o.connector_name, o.trading_pair, { kind: "order", id: o.order_id })}
-                    className="font-medium text-[var(--color-primary)] hover:underline"
-                  >
-                    {o.trading_pair}
-                  </Link>
-                </td>
-                <td className="px-4 py-2.5 text-[var(--color-text-muted)] whitespace-nowrap">
-                  {o.connector_name || "—"}
-                </td>
-                <td
-                  className={`px-4 py-2.5 font-medium ${isBuy ? "text-[var(--color-green)]" : "text-[var(--color-red)]"}`}
+    <table className="w-full text-[11px]">
+      <thead className="sticky top-0 z-[1] bg-[var(--color-surface)]">
+        <tr className="border-b border-[var(--color-border)] text-left text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
+          <th className={th}>Pair</th>
+          <th className={th}>Market</th>
+          <th className={th}>Side</th>
+          <th className={th}>Type</th>
+          <th className={`${th} text-right`}>Price</th>
+          <th className={`${th} text-right`}>Filled / Amount</th>
+          <th className={`${th} text-right`}>Value</th>
+          <th className={`${th} text-right`}>Age</th>
+        </tr>
+      </thead>
+      <tbody>
+        {sorted.map((o) => {
+          const isBuy = o.trade_type === "BUY";
+          const created = o.created_at ? Date.parse(o.created_at) / 1000 : 0;
+          return (
+            <tr key={o.order_id} className="border-b border-[var(--color-border)]/40">
+              <td className={td}>
+                <Link
+                  to={tradeHref(o.connector_name, o.trading_pair, { kind: "order", id: o.order_id })}
+                  className="text-[var(--color-primary)] hover:underline"
                 >
-                  {o.trade_type || "—"}
-                </td>
-                <td className="px-4 py-2.5 text-[var(--color-text-muted)]">{o.order_type || "—"}</td>
-                <td className="px-4 py-2.5 text-right font-mono">{formatPriceSig(o.price)}</td>
-                <td className="px-4 py-2.5 text-right font-mono whitespace-nowrap">
-                  {o.filled_amount} / {o.amount}
-                </td>
-                <td className="px-4 py-2.5 text-right font-mono">{formatUsd(o.amount * o.price)}</td>
-                <td className="px-4 py-2.5 text-right text-[var(--color-text-muted)] whitespace-nowrap">
-                  {created ? formatAge(created) : "—"}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+                  {o.trading_pair}
+                </Link>
+              </td>
+              <td className={`${td} text-[var(--color-text-muted)]`}>{o.connector_name || "—"}</td>
+              <td className={`${td} font-medium ${isBuy ? "text-[var(--color-green)]" : "text-[var(--color-red)]"}`}>
+                {o.trade_type || "—"}
+              </td>
+              <td className={`${td} text-[var(--color-text-muted)]`}>{o.order_type || "—"}</td>
+              <td className={`${td} text-right font-mono`}>{formatPriceSig(o.price)}</td>
+              <td className={`${td} text-right font-mono`}>
+                {o.filled_amount} / {o.amount}
+              </td>
+              <td className={`${td} text-right font-mono`}>{formatUsd(o.amount * o.price)}</td>
+              <td className={`${td} text-right text-[var(--color-text-muted)]`}>
+                {created ? formatAge(created) : "—"}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
