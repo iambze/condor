@@ -159,7 +159,37 @@ export type DockerAction = "start" | "stop" | "restart";
 export const HOST_KEY = ["host", "snapshot"] as const;
 export const HOST_SUMMARY_KEY = ["host", "summary"] as const;
 
+/** History periods, as `condor/host_history.py` PERIODS names them. */
+export type HostHistoryPeriod = "12H" | "1D" | "1W" | "1M";
+
+/** One bucket of recorded vitals; every value is null where Condor was down. */
+export interface HostHistoryPoint {
+  t: number;
+  cpu: number | null;
+  cpu_max: number | null;
+  mem: number | null;
+  swap: number | null;
+  load1: number | null;
+  rx: number | null;
+  tx: number | null;
+  read: number | null;
+  write: number | null;
+}
+
+export interface HostHistory {
+  period: HostHistoryPeriod;
+  bucket_sec: number;
+  window_sec: number;
+  start: number;
+  end: number;
+  /** Oldest sample on record, all periods included (null: nothing yet). */
+  first_ts: number | null;
+  points: HostHistoryPoint[];
+}
+
 export const hostApi = {
+  getHistory: (period: HostHistoryPeriod) =>
+    adminFetch<HostHistory>(`/api/v1/host/history?period=${period}`),
   getSnapshot: () => adminFetch<HostSnapshot>("/api/v1/host"),
   getSummary: () => adminFetch<HostSummary>("/api/v1/host/summary"),
   getLogs: (name: string, tail = 200) =>
