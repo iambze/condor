@@ -55,6 +55,9 @@ import { useMainControllerData } from "@/hooks/useMainControllerData";
 import { useResizeDrag } from "@/hooks/useResizeDrag";
 import { api } from "@/lib/api";
 import { candleStore } from "@/lib/candle-store";
+import { focusParam, resolveFocus, type FocusSpec } from "@/lib/chartFocus";
+import type { FrameTarget } from "@/lib/chartFraming";
+import { ACTIVE_ORDERS_REFETCH_MS } from "@/lib/activeOrders";
 import { connectorCapabilities, orderBookVenues } from "@/lib/connector-capabilities";
 import { executorsQuery, priceQuery } from "@/lib/queryClient";
 import { BROWSE_HINT_KEY, TRADE_RIGHT_PANEL_KEY } from "@/lib/sessionState";
@@ -176,7 +179,13 @@ export function CreateExecutor() {
 
   // Apply connector/pair from URL params (e.g. from Executors detail panel, or
   // an Open orders row on another market — a link from this very page).
-  useMarketFromUrl(searchParams, setSearchParams, gridDispatch, urlConnectorRef);
+  // A `?focus=` riding along (Portfolio, executor table, an "elsewhere" row) is
+  // kept here until the market's executors/orders/positions have loaded enough
+  // to resolve it -- see the effect after `applyFocus`.
+  const pendingFocusRef = useRef<{ market: string; spec: FocusSpec } | null>(null);
+  useMarketFromUrl(searchParams, setSearchParams, gridDispatch, urlConnectorRef, (market, spec) => {
+    pendingFocusRef.current = { market, spec };
+  });
 
   const [successInfo, setSuccessInfo] = useState<{ id: string; type: ExecutorType; connector: string; pair: string } | null>(null);
   const [rightPanel, setRightPanel] = useState<"config" | "depth">("config");
@@ -217,14 +226,28 @@ export function CreateExecutor() {
   // it from an effect instead used to cost a second render pass on every
   // connector/pair switch, and left one render where the chart still had a
   // selected executor from the market it had already navigated away from.
-  const [selection, setSelection] = useState<{ market: string; id: string | null }>({
+  //
+  // `focus` frames an order or position no executor stands behind; `spec` is
+  // the `focusParam` of the row clicked to get here, which the pane highlights.
+  const [selection, setSelection] = useState<{
+    market: string;
+    id: string | null;
+    focus?: FrameTarget | null;
+    spec?: string | null;
+  }>({
     market: "",
     id: null,
   });
   const selectionMarket = `${connector}:${pair}`;
-  const selectedExecutorId = selection.market === selectionMarket ? selection.id : null;
+  const selectionHere = selection.market === selectionMarket;
+  const selectedExecutorId = selectionHere ? selection.id : null;
+  const focusTarget = selectionHere ? selection.focus ?? null : null;
+  const selectedFocus = selectionHere ? selection.spec ?? null : null;
   const setSelectedExecutorId = useCallback(
-    (id: string | null) => setSelection({ market: selectionMarket, id }),
+    (id: string | null) => {
+      pendingFocusRef.current = null;
+      setSelection({ market: selectionMarket, id });
+    },
     [selectionMarket],
   );
 
@@ -310,6 +333,64 @@ export function CreateExecutor() {
     // it is named because it now arrives through `gridConfig` rather than
     // straight out of a `useReducer` the compiler can see.
   }, [server, gridDispatch]);
+
+  /** Widen the range when `startSec` is older than the loaded candles. */
+  const ensureRangeCovers = useCallback(
+    (startSec: number) => {
+      if (!(startSec > 0)) return;
+      const key = `candles:${server}:${connector}:${pair}:${chartInterval}`;
+      const candles = candleStore.getCandles(key);
+      if (candles.length > 0 && startSec < candles[0].timestamp) handleRequestCandleRange(startSec);
+    },
+    [server, connector, pair, chartInterval, handleRequestCandleRange],
+  );
+
+  // Open orders, for resolving an order focus (the bottom pane reads the same query).
+  const { data: activeOrdersData } = useQuery({
+    queryKey: ["active-orders", server],
+    queryFn: () => api.getActiveOrders(server!),
+    enabled: !!server,
+    refetchInterval: ACTIVE_ORDERS_REFETCH_MS,
+    staleTime: ACTIVE_ORDERS_REFETCH_MS / 2,
+  });
+
+  /**
+   * Select what `spec` points at: its executor when one stands behind it, else
+   * a bare frame. False when it cannot be resolved (yet). With `toggle`, the
+   * spec already selected deselects instead.
+   */
+  const applyFocus = useCallback(
+    (spec: FocusSpec, toggle: boolean): boolean => {
+      const key = focusParam(spec);
+      if (toggle && selectedFocus === key) {
+        setSelection({ market: selectionMarket, id: null });
+        return true;
+      }
+      const res = resolveFocus(spec, {
+        overlays: mainOverlays ?? [],
+        orders: activeOrdersData?.orders ?? [],
+        positions: mainPositions ?? [],
+      });
+      if (!res) return false;
+      if ("executorId" in res) {
+        setSelection({ market: selectionMarket, id: res.executorId, spec: key });
+        const ex = mainExecutors?.find((e) => e.id === res.executorId);
+        if (ex) ensureRangeCovers(ex.timestamp);
+      } else {
+        setSelection({ market: selectionMarket, id: null, focus: res.target, spec: key });
+        ensureRangeCovers(res.target.timeRange.start);
+      }
+      return true;
+    },
+    [selectedFocus, selectionMarket, mainOverlays, activeOrdersData, mainPositions, mainExecutors, ensureRangeCovers],
+  );
+
+  // Resolve a `?focus=` once its market is on screen and its data has landed.
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending || pending.market !== selectionMarket) return;
+    if (applyFocus(pending.spec, false)) pendingFocusRef.current = null;
+  }, [applyFocus, selectionMarket]);
 
   // Persist last-used connector/pair to localStorage. The executor selection is
   // not cleared here -- it expires on its own, see `selection` above.
@@ -868,6 +949,7 @@ export function CreateExecutor() {
               extraLines={shownChartProps.extraLines}
               executorOverlays={mainOverlays}
               positions={mainPositions}
+              focusTarget={focusTarget}
               selectedExecutorId={selectedExecutorId}
               onExecutorDeselect={() => setSelectedExecutorId(null)}
             />
@@ -900,19 +982,15 @@ export function CreateExecutor() {
               pair={pair}
               isSpot={isSpot}
               selectedExecutorId={selectedExecutorId}
+              selectedFocus={selectedFocus}
               onExecutorSelect={(ex) => {
                 setSelectedExecutorId(ex?.id ?? null);
                 // If this executor is older than current candle range, expand lookback
-                if (ex && ex.timestamp > 0) {
-                  const key = `candles:${server}:${connector}:${pair}:${chartInterval}`;
-                  const candles = candleStore.getCandles(key);
-                  if (candles.length > 0) {
-                    const minTime = candles[0].timestamp;
-                    if (ex.timestamp < minTime) {
-                      handleRequestCandleRange(ex.timestamp);
-                    }
-                  }
-                }
+                if (ex) ensureRangeCovers(ex.timestamp);
+              }}
+              onFocusSelect={(spec) => {
+                pendingFocusRef.current = null;
+                applyFocus(spec, true);
               }}
             />
           </div>

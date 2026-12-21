@@ -16,6 +16,14 @@ export const FRAME_SPAN_PAD = 0.3;
 /** Share of the framed price span added above and below the outermost level. */
 export const FRAME_PRICE_PAD = 0.05;
 
+/** Something the chart can frame: a span of time and the prices that matter in it. */
+export interface FrameTarget {
+  /** Stable identity: framing runs once per key. */
+  key: string;
+  timeRange: { start: number; end: number };
+  levels: number[];
+}
+
 const toSec = (ts: number) => (ts > 1e12 ? Math.floor(ts / 1000) : ts);
 
 /** Every finite, positive price the overlay draws. */
@@ -31,6 +39,10 @@ export function overlayPriceLevels(overlay: ExecutorOverlay): number[] {
     raw.push(overlay.gridBox.startPrice, overlay.gridBox.endPrice, overlay.gridBox.limitPrice);
   }
   return raw.filter((p): p is number => typeof p === "number" && Number.isFinite(p) && p > 0);
+}
+
+export function overlayFrameTarget(overlay: ExecutorOverlay): FrameTarget {
+  return { key: overlay.executorId, timeRange: overlay.timeRange, levels: overlayPriceLevels(overlay) };
 }
 
 /** Index of the bar at or just before `t` (seconds); -1 before the first bar. */
