@@ -180,7 +180,7 @@ describe("TradeBottomPane other markets", () => {
     expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual(["executor-row", "executor-row-elsewhere"]);
     const link = rows[1].querySelector("a");
     expect(link?.textContent).toBe("VVV-USD");
-    expect(link?.getAttribute("href")).toBe("/trade?connector=hyperliquid_perpetual&pair=VVV-USD");
+    expect(link?.getAttribute("href")).toBe("/trade?connector=hyperliquid_perpetual&pair=VVV-USD&focus=executor%3Aex-vvv");
     expect(rows[1].textContent).toContain("hyperliquid_perpetual");
   });
 
@@ -204,7 +204,7 @@ describe("TradeBottomPane other markets", () => {
     expect(here?.querySelector("a")).toBeNull();
     expect(here?.querySelector("[title='Clear position']")).not.toBeNull();
     expect(other?.querySelector("a")?.getAttribute("href")).toBe(
-      "/trade?connector=hyperliquid_perpetual&pair=VVV-USD",
+      "/trade?connector=hyperliquid_perpetual&pair=VVV-USD&focus=position%3ALONG",
     );
     expect(other?.textContent).toContain("LONG");
     expect(other?.querySelector("[title='Clear position']")).toBeNull();

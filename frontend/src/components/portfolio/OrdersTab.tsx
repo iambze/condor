@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { type ActiveOrder } from "@/lib/api";
 import { sortActiveOrders } from "@/lib/activeOrders";
 import { formatAge, formatPriceSig, formatUsd } from "@/lib/formatters";
+import { tradeHref } from "@/lib/chartFocus";
 
 /**
  * Open orders across every connector, newest first — the Portfolio twin of the
@@ -63,7 +64,7 @@ export function OrdersTab({
               <tr key={o.order_id} className="border-b border-[var(--color-border)]/40 last:border-0">
                 <td className="px-4 py-2.5 whitespace-nowrap">
                   <Link
-                    to={`/trade?connector=${encodeURIComponent(o.connector_name)}&pair=${encodeURIComponent(o.trading_pair)}`}
+                    to={tradeHref(o.connector_name, o.trading_pair, { kind: "order", id: o.order_id })}
                     className="font-medium text-[var(--color-primary)] hover:underline"
                   >
                     {o.trading_pair}
