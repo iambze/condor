@@ -47,10 +47,17 @@ interface Props {
   pair: string;
   connector: string;
   active: boolean;
+  /** Only the orders placed since then (epoch ms) — the period the chart shows. */
+  sinceMs?: number;
+  /** What `sinceMs` reads as ("7D", "all time"), shown with the count. */
+  windowLabel?: string;
 }
 
-/** Hyperliquid's own Order History: one row per order, its latest status, every pair on the wallet. */
-export function OrderHistoryTab({ server, pair, connector, active }: Props) {
+/**
+ * Hyperliquid's own Order History: one row per order, its latest status, every
+ * pair on the wallet. Hyperliquid returns the latest 2000 orders at most.
+ */
+export function OrderHistoryTab({ server, pair, connector, active, sinceMs, windowLabel }: Props) {
   const { data, isLoading, error } = useQuery({
     ...orderHistoryQuery(server),
     enabled: !!server && active,
@@ -69,9 +76,13 @@ export function OrderHistoryTab({ server, pair, connector, active }: Props) {
   }
   if (!data?.address) return <HyperliquidWalletForm server={server} purpose="Orders" />;
 
-  const orders = data.orders;
+  const orders = sinceMs === undefined ? data.orders : data.orders.filter((o) => o.time >= sinceMs);
   if (orders.length === 0) {
-    return <p className="py-3 text-center text-[var(--color-text-muted)]">No orders on this wallet</p>;
+    return (
+      <p className="py-3 text-center text-[var(--color-text-muted)]">
+        {sinceMs === undefined ? "No orders on this wallet" : `No orders in ${windowLabel ?? "this period"}`}
+      </p>
+    );
   }
 
   const TH = "px-3 py-1.5 font-medium whitespace-nowrap";
@@ -82,7 +93,9 @@ export function OrderHistoryTab({ server, pair, connector, active }: Props) {
         data-testid="order-history-summary"
         className="flex gap-4 border-b border-[var(--color-border)] px-3 py-1 text-[10px] text-[var(--color-text-muted)]"
       >
-        <span>{orders.length} orders · latest first</span>
+        <span>
+          {orders.length} orders · {windowLabel ? `${windowLabel} · ` : ""}latest first
+        </span>
         <span className="ml-auto font-mono" title="Hyperliquid wallet">
           {data.address.slice(0, 6)}…{data.address.slice(-4)}
         </span>
