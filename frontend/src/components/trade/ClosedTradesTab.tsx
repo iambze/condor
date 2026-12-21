@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 
-import { api } from "@/lib/api";
-import { CLOSED_TRADES_QUERY, closedTotals, closedTradesQuery } from "@/lib/closedTrades";
+import { closedTotals, closedTradesQuery } from "@/lib/closedTrades";
+import { HyperliquidWalletForm } from "./HyperliquidWalletForm";
 import { formatPriceSig, pnlColor } from "@/lib/formatters";
 
 const REFETCH_MS = 60_000;
@@ -41,17 +41,11 @@ interface Props {
 }
 
 export function ClosedTradesTab({ server, pair, connector, active, days = 90, sinceMs, windowLabel }: Props) {
-  const queryClient = useQueryClient();
-  const [draft, setDraft] = useState("");
   const [shown, setShown] = useState(CLOSED_TRADES_PAGE);
   const { data, isLoading, error } = useQuery({
     ...closedTradesQuery(server, days),
     enabled: !!server && active,
     refetchInterval: active ? REFETCH_MS : false,
-  });
-  const save = useMutation({
-    mutationFn: (address: string) => api.setHyperliquidWallet(server, address),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: [CLOSED_TRADES_QUERY, server] }),
   });
 
   if (isLoading) {
@@ -65,39 +59,7 @@ export function ClosedTradesTab({ server, pair, connector, active, days = 90, si
     return <p className="py-3 text-center text-[var(--color-red)]">Could not read closed trades from Hyperliquid</p>;
   }
 
-  if (!data?.address) {
-    return (
-      <form
-        data-testid="hl-wallet-form"
-        className="mx-auto flex max-w-lg flex-col gap-2 p-3 text-[11px]"
-        onSubmit={(e) => {
-          e.preventDefault();
-          save.mutate(draft.trim());
-        }}
-      >
-        <p className="text-[var(--color-text-muted)]">
-          Closed trades are read from Hyperliquid with your <b>public</b> wallet address (the main account,
-          not the API wallet). It is stored on this server, not a secret.
-        </p>
-        <div className="flex gap-2">
-          <input
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="0x…"
-            className="flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 font-mono"
-          />
-          <button
-            type="submit"
-            disabled={save.isPending || !/^0x[0-9a-fA-F]{40}$/.test(draft.trim())}
-            className="rounded bg-[var(--color-primary-fill)] px-3 py-1 font-medium text-white disabled:opacity-40"
-          >
-            Save
-          </button>
-        </div>
-        {save.error && <p className="text-[var(--color-red)]">{(save.error as Error).message}</p>}
-      </form>
-    );
-  }
+  if (!data?.address) return <HyperliquidWalletForm server={server} purpose="Closed trades" />;
 
   const trades = sinceMs === undefined ? data.trades : data.trades.filter((t) => t.time >= sinceMs);
   const windowText = windowLabel ?? `${days} days`;
