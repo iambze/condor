@@ -219,6 +219,17 @@ it("charts the last 24h of recorded history by default, with Portfolio's period 
   expect(host.textContent).toContain("No history yet");
 });
 
+it("puts each multi-curve chart's legend in its card header", async () => {
+  getSnapshot.mockResolvedValue(SNAP);
+  mount();
+  await flush();
+  const legends = [...host.querySelectorAll('ul[aria-label="Legend"]')].map((l) => l.textContent);
+  expect(legends).toHaveLength(3);
+  expect(legends.slice(1)).toEqual(["InOut", "ReadWrite"]);
+  expect(legends[0]).toContain("RAM");
+  expect(legends[0]).toContain("Swap");
+});
+
 it("reads the period from the URL, and Live does not ask the server for history", async () => {
   getSnapshot.mockResolvedValue(SNAP);
   mount("/host?period=LIVE");
