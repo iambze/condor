@@ -1140,6 +1140,32 @@ export interface HyperliquidClosedTradesResponse {
   trades: HyperliquidClosedTrade[];
 }
 
+export interface HyperliquidHistoricalOrder {
+  oid: number | string;
+  time: number; // ms, when the order was placed
+  status_time: number; // ms, when it reached its status
+  coin: string;
+  /** `{coin}-USD` for a perp; null for a spot coin (`@107`, `PURR/USDC`). */
+  trading_pair: string | null;
+  type: string; // "Limit", "Market", "Stop Market", "Take Profit Market"…
+  tif: string | null;
+  direction: string; // "Long", "Short", "Close Long", "Close Short", "Buy", "Sell"
+  size: number;
+  filled_size: number;
+  price: number;
+  value: number;
+  reduce_only: boolean;
+  trigger: string; // "Price below 0.14", or "" for a plain order
+  tpsl: { type: string; trigger: string }[];
+  status: string;
+  status_label: string;
+}
+
+export interface HyperliquidOrderHistoryResponse {
+  address: string;
+  orders: HyperliquidHistoricalOrder[];
+}
+
 export interface ActiveOrdersResponse {
   orders: ActiveOrder[];
   /** Set when the Hummingbot API could not be read; `orders` is then empty. */
@@ -3745,6 +3771,11 @@ export const api = {
   getHyperliquidClosedTrades: (server: string, days = 90) =>
     apiFetch<HyperliquidClosedTradesResponse>(
       `/api/v1/servers/${encodeURIComponent(server)}/hyperliquid/closed-trades?days=${days}`,
+    ),
+
+  getHyperliquidOrderHistory: (server: string) =>
+    apiFetch<HyperliquidOrderHistoryResponse>(
+      `/api/v1/servers/${encodeURIComponent(server)}/hyperliquid/order-history`,
     ),
 
   setHyperliquidWallet: (server: string, address: string) =>
