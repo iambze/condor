@@ -5262,7 +5262,11 @@ export const api = {
 
   // ── Display time zone (Settings → Appearance) ──
 
-  getDisplaySettings: () => apiFetch<{ timezone: string | null }>("/api/v1/settings/display"),
+  // `browser` lets Telegram, which has no browser, follow a "Browser" choice.
+  getDisplaySettings: (browser?: string) =>
+    apiFetch<{ timezone: string | null }>(
+      `/api/v1/settings/display${browser ? `?browser=${encodeURIComponent(browser)}` : ""}`,
+    ),
 
   updateDisplaySettings: (timezone: string | null) =>
     apiFetch<{ timezone: string | null }>("/api/v1/settings/display", {

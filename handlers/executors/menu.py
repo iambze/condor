@@ -735,13 +735,13 @@ async def _render_executor_detail(
 
     # Created timestamp
     if created_at:
-        from datetime import datetime, timezone
+        from condor.display_time import format_user_time
 
         try:
-            dt = datetime.fromtimestamp(created_at, tz=timezone.utc)
-            created_str = dt.strftime("%m/%d %H:%M UTC")
-            lines.append(f"🕐 Created: `{escape_markdown_v2(created_str)}`")
-        except (ValueError, OSError):
+            created_str = format_user_time(created_at, fmt="%m/%d %H:%M", with_zone=True)
+            if created_str:
+                lines.append(f"🕐 Created: `{escape_markdown_v2(created_str)}`")
+        except (ValueError, OSError, OverflowError):
             pass
 
     lines.append(f"🆔 `{escape_markdown_v2(full_id[:30])}`")

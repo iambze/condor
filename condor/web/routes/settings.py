@@ -892,12 +892,19 @@ def _valid_time_zone(name: str) -> bool:
 
 
 @router.get("/display")
-async def get_display_settings(user: WebUser = Depends(get_current_user)):
+async def get_display_settings(
+    browser: str | None = None, user: WebUser = Depends(get_current_user)
+):
     """The user's display time zone: an IANA name, or None to follow the browser.
 
-    Display only — every timestamp is stored and computed in UTC.
+    ``browser`` is the dashboard's own zone, recorded as ``browser_timezone``
+    so Telegram — which has no browser — can follow a "Browser" choice too
+    (condor/display_time.py). Display only — everything is stored in UTC.
     """
-    prefs = get_config_manager().get_user_preferences(user.id)
+    cm = get_config_manager()
+    prefs = cm.get_user_preferences(user.id)
+    if browser and browser != prefs.get("browser_timezone") and _valid_time_zone(browser):
+        cm.set_user_preference(user.id, "browser_timezone", browser)
     return {"timezone": prefs.get("display_timezone")}
 
 
