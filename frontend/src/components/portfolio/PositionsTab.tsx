@@ -1,6 +1,6 @@
 import { ArrowRight, Layers } from "lucide-react";
-import { useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { useMemo, type ReactNode } from "react";
+import { Link, useNavigate } from "react-router-dom";
 
 import { feeAmount, lpStateStyle, rangeFraction, type LpPosition } from "@/components/dex/lp-position";
 import { type ConsolidatedPosition } from "@/lib/api";
@@ -56,6 +56,167 @@ const TH = "px-4 py-2.5 text-left text-[11px] font-medium uppercase tracking-wid
 const THR = `${TH} text-right`;
 const TD = "px-4 py-2.5";
 const TDR = `${TD} text-right font-mono tabular-nums`;
+
+/** Where a hold's row leads: its market on `/trade`, framed on the position. */
+function holdHref(pos: ConsolidatedPosition): string {
+  return tradeHref(
+    pos.connector_name,
+    pos.trading_pair,
+    pos.position_side ? { kind: "position", side: pos.position_side } : undefined,
+  );
+}
+
+interface HoldsTableProps {
+  holds: ConsolidatedPosition[];
+  formatValue: (val: number, quote: string) => string;
+  formatPnlValue: (val: number, quote: string) => string;
+  /** The Trade pane's dense rows instead of the Portfolio page's. */
+  compact?: boolean;
+  /** Replaces the default click (open the hold on `/trade`). */
+  onRowClick?: (pos: ConsolidatedPosition) => void;
+  /** Rows whose pair is a link to its market — the Trade pane's other markets. */
+  linkPair?: (pos: ConsolidatedPosition) => boolean;
+  isSelected?: (pos: ConsolidatedPosition) => boolean;
+  /** The last cell; the Portfolio page shows an arrow there. */
+  renderActions?: (pos: ConsolidatedPosition) => ReactNode;
+  rowTestId?: (pos: ConsolidatedPosition) => string;
+}
+
+/**
+ * The holds table, shared by the Portfolio's Positions tab and the Trade
+ * page's bottom pane so a position reads the same in both. Each page keeps
+ * its own row behaviour: Portfolio opens the market, Trade frames the
+ * position on the chart and can clear it.
+ */
+export function HoldsTable({
+  holds,
+  formatValue,
+  formatPnlValue,
+  compact = false,
+  onRowClick,
+  linkPair,
+  isSelected,
+  renderActions,
+  rowTestId,
+}: HoldsTableProps) {
+  const navigate = useNavigate();
+  const th = compact
+    ? "px-3 py-1.5 text-left text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)] whitespace-nowrap"
+    : TH;
+  const thr = compact ? `${th} text-right` : THR;
+  const td = compact ? "px-3 py-1.5 whitespace-nowrap" : TD;
+  const tdr = `${td} text-right font-mono tabular-nums`;
+  return (
+    <table className={`w-full ${compact ? "text-[11px]" : "text-sm"}`}>
+      <thead className={compact ? "sticky top-0 z-[1] bg-[var(--color-surface)]" : undefined}>
+        <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface)]">
+          <th className={th}>Pair</th>
+          <th className={th}>Side</th>
+          <th className={thr}>Size</th>
+          <th className={thr}>Entry</th>
+          <th className={thr}>Mark</th>
+          <th className={thr}>Unrl PnL</th>
+          <th className={thr}>Realized</th>
+          <th className={thr}>Fees</th>
+          <th className={thr}>Lev</th>
+          <th className={th}>Source</th>
+          <th className="w-8" />
+        </tr>
+      </thead>
+      <tbody>
+        {holds.map((pos, i) => {
+          const quote = quoteOf(pos.trading_pair);
+          const side = sideStyle(pos.position_side);
+          const pnl = pos.unrealized_pnl ?? 0;
+          const realized = pos.realized_pnl ?? 0;
+          const selected = isSelected?.(pos) ?? false;
+          const asLink = linkPair?.(pos) ?? false;
+          return (
+            <tr
+              key={`${pos.source}-${pos.connector_name}-${pos.trading_pair}-${pos.position_side}-${pos.controller_id}-${i}`}
+              data-hold-row
+              data-testid={rowTestId?.(pos)}
+              onClick={() => (onRowClick ? onRowClick(pos) : navigate(holdHref(pos)))}
+              className={`group cursor-pointer border-b border-[var(--color-border)]/40 transition-colors last:border-0 hover:bg-[var(--color-surface-hover)] ${
+                selected ? "bg-[var(--color-primary-fill)]/10" : ""
+              }`}
+            >
+              <td className={td}>
+                <div className="flex items-center gap-1.5">
+                  {asLink ? (
+                    <Link
+                      to={holdHref(pos)}
+                      onClick={(e) => e.stopPropagation()}
+                      className="font-medium text-[var(--color-primary)] hover:underline"
+                    >
+                      {pos.trading_pair}
+                    </Link>
+                  ) : (
+                    <span className="font-medium">{pos.trading_pair}</span>
+                  )}
+                  {pos.pool_scoped === false && (
+                    <span
+                      className="rounded border border-[var(--color-border)] px-1 py-0.5 text-[9px] text-[var(--color-text-muted)]"
+                      title="Held from a swap, which the aggregator routed itself — this is a position in the pair, not in this pool."
+                    >
+                      any pool
+                    </span>
+                  )}
+                </div>
+                <div className={`${compact ? "text-[10px]" : "text-xs"} text-[var(--color-text-muted)]`}>
+                  {pos.connector_name}
+                </div>
+              </td>
+              <td className={td}>
+                {side ? (
+                  <span
+                    className="rounded px-1.5 py-0.5 text-[10px] font-bold"
+                    style={{ color: side.color, backgroundColor: side.bg }}
+                  >
+                    {side.label}
+                  </span>
+                ) : (
+                  <span className="text-[var(--color-text-muted)]">—</span>
+                )}
+              </td>
+              <td className={tdr}>{formatSize(pos.amount ?? 0)}</td>
+              <td className={`${tdr} text-[var(--color-text-muted)]`}>
+                {formatValue(pos.entry_price ?? 0, quote)}
+              </td>
+              <td className={tdr}>{formatValue(pos.current_price ?? 0, quote)}</td>
+              <td className={tdr} style={{ color: pnlColor(pnl) }}>
+                {formatPnlValue(pnl, quote)}
+              </td>
+              <td className={tdr} style={{ color: pnlColor(realized) }}>
+                {formatPnlValue(realized, quote)}
+              </td>
+              <td className={`${tdr} text-[var(--color-text-muted)]`}>
+                {formatValue(Math.abs(pos.cum_fees ?? 0), quote)}
+              </td>
+              <td className={`${tdr} text-[var(--color-text-muted)]`}>
+                {/* `1x` on a spot hold reads like a claim about margin. */}
+                {(pos.leverage ?? 0) > 1 ? `${pos.leverage}x` : "—"}
+              </td>
+              <td
+                className={`${td} ${compact ? "text-[10px]" : "text-xs"} text-[var(--color-text-muted)]`}
+                title={pos.executor_ids?.join(", ") || undefined}
+              >
+                {sourceLabel(pos)}
+              </td>
+              <td className="px-2 text-right">
+                {renderActions ? (
+                  renderActions(pos)
+                ) : (
+                  <ArrowRight className="h-3.5 w-3.5 text-[var(--color-text-muted)] opacity-0 transition-opacity group-hover:opacity-100" />
+                )}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
 
 interface Props {
   holds: ConsolidatedPosition[];
@@ -149,84 +310,7 @@ export function PositionsTab({
           </div>
 
           <div className="overflow-x-auto rounded-lg border border-[var(--color-border)]">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface)]">
-                  <th className={TH}>Pair</th>
-                  <th className={TH}>Side</th>
-                  <th className={THR}>Size</th>
-                  <th className={THR}>Entry</th>
-                  <th className={THR}>Mark</th>
-                  <th className={THR}>Unrl PnL</th>
-                  <th className={THR}>Lev</th>
-                  <th className={TH}>Source</th>
-                  <th className="w-8" />
-                </tr>
-              </thead>
-              <tbody>
-                {sortedHolds.map((pos, i) => {
-                  const quote = quoteOf(pos.trading_pair);
-                  const side = sideStyle(pos.position_side);
-                  const pnl = pos.unrealized_pnl ?? 0;
-                  return (
-                    <tr
-                      key={`${pos.connector_name}-${pos.trading_pair}-${pos.position_side}-${i}`}
-                      data-hold-row
-                      onClick={() =>
-                        navigate(
-                          tradeHref(
-                            pos.connector_name,
-                            pos.trading_pair,
-                            pos.position_side ? { kind: "position", side: pos.position_side } : undefined,
-                          ),
-                        )
-                      }
-                      className="group cursor-pointer border-b border-[var(--color-border)]/40 transition-colors last:border-0 hover:bg-[var(--color-surface-hover)]"
-                    >
-                      <td className={TD}>
-                        <div className="font-medium">{pos.trading_pair}</div>
-                        <div className="text-xs text-[var(--color-text-muted)]">
-                          {pos.connector_name}
-                        </div>
-                      </td>
-                      <td className={TD}>
-                        {side ? (
-                          <span
-                            className="rounded px-1.5 py-0.5 text-[10px] font-bold"
-                            style={{ color: side.color, backgroundColor: side.bg }}
-                          >
-                            {side.label}
-                          </span>
-                        ) : (
-                          <span className="text-[var(--color-text-muted)]">—</span>
-                        )}
-                      </td>
-                      <td className={TDR}>{formatSize(pos.amount ?? 0)}</td>
-                      <td className={`${TDR} text-[var(--color-text-muted)]`}>
-                        {formatValue(pos.entry_price ?? 0, quote)}
-                      </td>
-                      <td className={TDR}>{formatValue(pos.current_price ?? 0, quote)}</td>
-                      <td className={TDR} style={{ color: pnlColor(pnl) }}>
-                        {formatPnlValue(pnl, quote)}
-                      </td>
-                      <td className={`${TDR} text-[var(--color-text-muted)]`}>
-                        {/* `1x` on a spot hold reads like a claim about margin. */}
-                        {(pos.leverage ?? 0) > 1 ? `${pos.leverage}x` : "—"}
-                      </td>
-                      <td
-                        className={`${TD} text-xs text-[var(--color-text-muted)]`}
-                        title={pos.executor_ids?.join(", ") || undefined}
-                      >
-                        {sourceLabel(pos)}
-                      </td>
-                      <td className="px-2 text-right">
-                        <ArrowRight className="h-3.5 w-3.5 text-[var(--color-text-muted)] opacity-0 transition-opacity group-hover:opacity-100" />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <HoldsTable holds={sortedHolds} formatValue={formatValue} formatPnlValue={formatPnlValue} />
           </div>
         </div>
       )}
