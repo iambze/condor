@@ -1115,7 +1115,7 @@ export function TradeChart({
     const series = seriesRef.current;
     if (!target || !chart || !series) return false;
     const bars = drawnRef.current?.bars ?? [];
-    const range = selectionLogicalRange(bars.map((b) => b.timestamp), target.timeRange);
+    const range = selectionLogicalRange(bars.map((b) => b.timestamp), target.timeRange, lookbackRef.current);
     if (!range) return false;
     applyFrameLevels(target.levels);
     chart.priceScale("right").applyOptions({ autoScale: true });

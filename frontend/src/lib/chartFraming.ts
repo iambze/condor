@@ -62,16 +62,23 @@ function barIndexAtOrBefore(barTimes: readonly number[], t: number): number {
   return found;
 }
 
+/** Smallest share of the chart's range a selection frame shows. */
+export const FRAME_MIN_RANGE_SHARE = 0.25;
+
 /**
  * The logical (bar-index) range that shows the executor's lifetime with
  * context on both sides. Logical indices may run past the last bar, which is
  * what leaves room to the right of a still-open position.
  *
- * `barTimes` are the series' bar timestamps in seconds, ascending.
+ * `barTimes` are the series' bar timestamps in seconds, ascending. With
+ * `rangeSeconds` (the range picked on the chart), the frame is never narrower
+ * than `FRAME_MIN_RANGE_SHARE` of it, so a young position on 1m bars is not
+ * blown up to a few dozen candles: the extra goes two thirds before, one after.
  */
 export function selectionLogicalRange(
   barTimes: readonly number[],
   timeRange: { start: number; end: number },
+  rangeSeconds?: number,
 ): { from: number; to: number } | null {
   if (!barTimes.length) return null;
   const last = barTimes.length - 1;
@@ -82,8 +89,18 @@ export function selectionLogicalRange(
   const endIdx = Math.min(last, Math.max(startIdx, barIndexAtOrBefore(barTimes, end)));
   const spanBars = endIdx - startIdx;
 
-  const before = Math.max(FRAME_BARS_BEFORE, Math.ceil(spanBars * FRAME_SPAN_PAD));
-  const after = Math.max(FRAME_BARS_AFTER, Math.ceil(spanBars * FRAME_SPAN_PAD));
+  let before = Math.max(FRAME_BARS_BEFORE, Math.ceil(spanBars * FRAME_SPAN_PAD));
+  let after = Math.max(FRAME_BARS_AFTER, Math.ceil(spanBars * FRAME_SPAN_PAD));
+
+  const barSec = last > 0 ? (barTimes[last] - barTimes[0]) / last : 0;
+  if (rangeSeconds && rangeSeconds > 0 && barSec > 0) {
+    const minBars = Math.ceil((rangeSeconds * FRAME_MIN_RANGE_SHARE) / barSec);
+    const missing = minBars - (spanBars + before + after);
+    if (missing > 0) {
+      before += Math.ceil((missing * 2) / 3);
+      after += Math.floor(missing / 3);
+    }
+  }
   return { from: startIdx - before, to: endIdx + after };
 }
 
