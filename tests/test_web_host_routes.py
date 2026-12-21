@@ -176,3 +176,47 @@ def test_parse_size():
     assert host_status._parse_size("1.5GiB") == 1.5 * 1024**3
     assert host_status._parse_size("512MB") == 512e6
     assert host_status._parse_size("0B") == 0
+
+
+def _quiet_snap(**over):
+    snap = {
+        "ts": 1_000_000.0,
+        "disks": [],
+        "memory": {"percent": 10.0, "swap_total": 0, "swap_percent": 0.0},
+        "host": {"cpu_count": 4, "boot_time": 900_000.0},
+        "cpu": {"load": [0.1, 0.1, 0.1]},
+        "reboot": {"required": True, "packages": []},
+        "updates": {"security": 0},
+        "systemd": {"failed_units": []},
+        "docker": {"containers": []},
+    }
+    snap.update(over)
+    return snap
+
+
+def test_maintenance_state_is_read_when_installed(tmp_path, monkeypatch):
+    path = tmp_path / "maintenance.json"
+    monkeypatch.setattr(host_status, "MAINTENANCE_STATE", path)
+    assert host_status._maintenance() == {"installed": False}
+    path.write_text('{"last_check": {"decision": "deferred"}}')
+    assert host_status._maintenance()["installed"] is True
+
+
+def test_long_deferred_reboot_and_missing_loops_raise_warnings():
+    day = 86400
+    snap = _quiet_snap(
+        maintenance={
+            "deferred_since": 1_000_000.0 - 4 * day,
+            "last_post_boot": {
+                "ts": 950_000.0,
+                "loops_missing": ["hyperliquid_scanner/scan_and_trade"],
+            },
+        }
+    )
+    codes = {a["code"] for a in host_status._alerts(snap)}
+    assert {"reboot_deferred", "loops_missing"} <= codes
+
+    snap["maintenance"]["deferred_since"] = 1_000_000.0 - day
+    snap["maintenance"]["last_post_boot"]["ts"] = 800_000.0  # a previous boot
+    codes = {a["code"] for a in host_status._alerts(snap)}
+    assert not {"reboot_deferred", "loops_missing"} & codes

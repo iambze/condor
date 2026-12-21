@@ -1,0 +1,13 @@
+[Unit]
+Description=Report Condor status after a maintenance reboot
+After=condor.service docker.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/condor-host/reboot-pending
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/condor-host-maintenance post-boot
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target
