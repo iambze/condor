@@ -1,3 +1,4 @@
+import { tz, zonedParts } from "@/lib/time";
 // ── Centralized Formatters ──
 
 /** What a tool call is called when it turns out not to be called anything. */
@@ -324,13 +325,13 @@ export function toMs(ts: string | number): number {
 
 /** Format an epoch-ms timestamp as a 24h `HH:MM` time label. */
 export function formatTime(ms: number): string {
-  return new Date(ms).toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit" });
+  return new Date(ms).toLocaleTimeString("en-US", tz({ hour12: false, hour: "2-digit", minute: "2-digit" }));
 }
 
 /** Format an epoch-ms timestamp as a `Mon D HH:MM` (24h) date-time label. */
 export function formatDateTime(ms: number): string {
   const d = new Date(ms);
-  return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })} ${d.toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit" })}`;
+  return `${d.toLocaleDateString("en-US", tz({ month: "short", day: "numeric" }))} ${d.toLocaleTimeString("en-US", tz({ hour12: false, hour: "2-digit", minute: "2-digit" }))}`;
 }
 
 /**
@@ -367,8 +368,8 @@ export function formatAxisTime(ms: number, spanMs: number): string {
   if (!(spanMs >= DAY)) return formatTime(ms);
   if (spanMs < 7 * DAY) return formatDateTime(ms);
   const d = new Date(ms);
-  if (spanMs < 365 * DAY) return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  return `${d.toLocaleDateString("en-US", { month: "short" })} '${String(d.getFullYear() % 100).padStart(2, "0")}`;
+  if (spanMs < 365 * DAY) return d.toLocaleDateString("en-US", tz({ month: "short", day: "numeric" }));
+  return `${d.toLocaleDateString("en-US", tz({ month: "short" }))} '${String(zonedParts(ms).year % 100).padStart(2, "0")}`;
 }
 
 /**

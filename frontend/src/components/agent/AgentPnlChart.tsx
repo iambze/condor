@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatCurrencyPnl } from "@/lib/formatters";
 import type { MetricEntry } from "@/lib/parse-agent";
 import { getThemeColors } from "@/lib/theme-colors";
+import { chartTimeOptions, tz } from "@/lib/time";
 
 interface PnlDataPoint {
   time: number; // unix seconds
@@ -36,6 +37,8 @@ export function AgentPnlChart({ data, height = 180, title, bare = false }: Agent
       chartModuleRef.current = mod;
 
       const colors = getThemeColors();
+      // Axis and crosshair in the display zone, not lightweight-charts' UTC.
+      const chartTime = chartTimeOptions();
       const chart = mod.createChart(containerRef.current, {
         autoSize: true,
         layout: {
@@ -47,9 +50,10 @@ export function AgentPnlChart({ data, height = 180, title, bare = false }: Agent
           horzLines: { color: colors.grid },
         },
         crosshair: { mode: mod.CrosshairMode.Normal },
-        timeScale: { timeVisible: true, secondsVisible: false },
+        timeScale: { timeVisible: true, secondsVisible: false, tickMarkFormatter: chartTime.tickMarkFormatter },
         rightPriceScale: { borderVisible: false },
         localization: {
+          timeFormatter: chartTime.timeFormatter,
           priceFormatter: (price: number) => formatCurrencyPnl(price),
         },
       });
@@ -91,12 +95,12 @@ export function AgentPnlChart({ data, height = 180, title, bare = false }: Agent
         const pnlCssColor = pnl >= 0 ? colors.up : colors.down;
         const ts = typeof param.time === "number" ? param.time : 0;
         const date = new Date(ts * 1000);
-        const timeStr = date.toLocaleString("en-US", {
+        const timeStr = date.toLocaleString("en-US", tz({
           month: "short",
           day: "numeric",
           hour: "2-digit",
           minute: "2-digit",
-        });
+        }));
 
         tooltip.innerHTML = `
           <div style="color:#9ca3af;font-size:10px;margin-bottom:2px">${timeStr}</div>

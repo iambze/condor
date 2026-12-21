@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
@@ -14,6 +14,8 @@ import { usePrefetchData } from "@/hooks/usePrefetchData";
 import { useServer } from "@/hooks/useServer";
 import { NAV_ITEMS, FULL_BLEED_ROUTES } from "@/lib/nav";
 import { routeFacts } from "@/lib/pageFacts";
+import { api } from "@/lib/api";
+import { setDisplayTimeZone, useDisplayTimeZone } from "@/lib/time";
 import { useViewFacts } from "@/lib/viewFacts";
 import { AccountMenu } from "./AccountMenu";
 import { CurrencySelector } from "./CurrencySelector";
@@ -53,6 +55,18 @@ export function AppShell() {
 
 function AppShellBody() {
   const { server } = useServer();
+  // The display time zone is the user's, kept on the server; the local copy
+  // painted until it answers. A change re-mounts the page so every time on it,
+  // charts included, is re-told in the new zone.
+  const { data: display } = useQuery({
+    queryKey: ["settings", "display"],
+    queryFn: () => api.getDisplaySettings(),
+    staleTime: 5 * 60_000,
+  });
+  useEffect(() => {
+    if (display) setDisplayTimeZone(display.timezone);
+  }, [display]);
+  const timeZone = useDisplayTimeZone();
   const { pathname, search } = useLocation();
   // The Hub and an agent's workspace are Agents' pages (see the nav below).
   const inAgentsSection = pathname === "/hub" || pathname.startsWith("/agents/");
@@ -191,7 +205,7 @@ function AppShellBody() {
         }`}
       >
         <ErrorBoundary resetKey={pathname + server}>
-          <Outlet key={server} />
+          <Outlet key={`${server}|${timeZone}`} />
         </ErrorBoundary>
         {showKeysOverlay && <ConnectKeysOverlay />}
       </main>

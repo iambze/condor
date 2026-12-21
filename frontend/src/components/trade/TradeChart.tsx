@@ -14,6 +14,7 @@ import { frameAutoscale, overlayFrameTarget, selectionLogicalRange, type FrameTa
 import { queryClient } from "@/lib/queryClient";
 import { createDragHitPrimitive, type DragTarget } from "./priceLineDrag";
 import { usePriceLineDrag } from "./usePriceLineDrag";
+import { chartTimeOptions } from "@/lib/time";
 
 type PickField = PickSlot | null;
 
@@ -392,6 +393,8 @@ export function TradeChart({
       chartModuleRef.current = mod;
 
       const colors = getThemeColors();
+      // Axis and crosshair in the display zone, not lightweight-charts' UTC.
+      const chartTime = chartTimeOptions();
       const chart = mod.createChart(containerRef.current, {
         autoSize: true,
         layout: {
@@ -403,7 +406,8 @@ export function TradeChart({
           horzLines: { color: colors.grid },
         },
         crosshair: { mode: mod.CrosshairMode.Normal },
-        timeScale: { timeVisible: true, secondsVisible: false },
+        timeScale: { timeVisible: true, secondsVisible: false, tickMarkFormatter: chartTime.tickMarkFormatter },
+        localization: { timeFormatter: chartTime.timeFormatter },
       });
       chartRef.current = chart;
 

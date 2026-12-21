@@ -878,6 +878,38 @@ async def update_voice_settings(
     return {"voice": voice}
 
 
+# ── Display time zone ──
+
+
+def _valid_time_zone(name: str) -> bool:
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return False
+    return True
+
+
+@router.get("/display")
+async def get_display_settings(user: WebUser = Depends(get_current_user)):
+    """The user's display time zone: an IANA name, or None to follow the browser.
+
+    Display only — every timestamp is stored and computed in UTC.
+    """
+    prefs = get_config_manager().get_user_preferences(user.id)
+    return {"timezone": prefs.get("display_timezone")}
+
+
+@router.put("/display")
+async def update_display_settings(body: dict, user: WebUser = Depends(get_current_user)):
+    tz = body.get("timezone") or None
+    if tz is not None and (not isinstance(tz, str) or not _valid_time_zone(tz)):
+        raise HTTPException(status_code=400, detail=f"Unknown time zone: {tz}")
+    get_config_manager().set_user_preference(user.id, "display_timezone", tz)
+    return {"timezone": tz}
+
+
 # ── API Keys / Credentials ──
 
 

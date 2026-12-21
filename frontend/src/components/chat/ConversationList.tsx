@@ -16,6 +16,7 @@ import { ShareConversation } from "@/components/chat/ShareConversation";
 import { useEscapeKey } from "@/hooks/useEscapeKey";
 import { RAIL_OPEN_GROUPS_KEY } from "@/lib/sessionState";
 import { api, CHAT_SLUG, type AgentSummary, type ConversationMeta } from "@/lib/api";
+import { tz } from "@/lib/time";
 
 const QUERY_KEY = ["conversations"] as const;
 
@@ -28,7 +29,7 @@ function relativeTime(iso: string): string {
   if (hours < 24) return `${hours}h ago`;
   const days = Math.floor(hours / 24);
   if (days < 7) return `${days}d ago`;
-  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return new Date(iso).toLocaleDateString(undefined, tz({ month: "short", day: "numeric" }));
 }
 
 /**

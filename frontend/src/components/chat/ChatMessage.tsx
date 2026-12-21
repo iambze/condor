@@ -28,6 +28,7 @@ import { splitStreamedMarkdown } from "@/lib/markdownStream";
 import { BrainPicker } from "./BrainPicker";
 import { ChartSlot, ChartSlotHost } from "./ChartSlots";
 import { RunStrip } from "./ToolCallStatus";
+import { tz } from "@/lib/time";
 
 /** One array, so the plugin list is never a fresh prop on a streamed frame. */
 const GFM = [remarkGfm];
@@ -204,7 +205,7 @@ function clockTime(ts?: number): string {
   if (!ts) return "";
   // The reader's own convention, 12h or 24h — and `timeStyle` rather than
   // 2-digit parts, which pads a 12h clock into "07:19 PM".
-  return new Date(ts * 1000).toLocaleTimeString([], { timeStyle: "short" });
+  return new Date(ts * 1000).toLocaleTimeString([], tz({ timeStyle: "short" }));
 }
 
 /** Copy a turn's text. Keyboard-reachable: it is revealed by focus as well as

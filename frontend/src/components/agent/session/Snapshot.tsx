@@ -7,6 +7,7 @@ import remarkGfm from "remark-gfm";
 import { snapshotQueryOptions } from "@/hooks/useSnapshotBubbles";
 import { type ParsedSnapshot, type ToolCall, parseSnapshot } from "@/lib/parse-agent";
 import { toolCallState } from "@/lib/formatters";
+import { formatServerStamp } from "@/lib/time";
 
 // ── Snapshot Detail ──
 //
@@ -68,7 +69,7 @@ export function SnapshotBody({ parsed }: { parsed: ParsedSnapshot }) {
       {/* Header */}
       <div className="flex flex-wrap items-center gap-3">
         <span className="font-mono text-lg font-bold text-[var(--color-text)]">#{parsed.tick}</span>
-        <span className="text-sm text-[var(--color-text-muted)]">{parsed.timestamp}</span>
+        <span className="text-sm text-[var(--color-text-muted)]">{formatServerStamp(parsed.timestamp)}</span>
       </div>
 
       {/* System Prompt */}

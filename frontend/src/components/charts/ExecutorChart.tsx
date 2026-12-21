@@ -18,6 +18,7 @@ import { geckoIntervalForSpan } from "@/lib/gecko-candles";
 import { parseSnapshotTs } from "@/hooks/useSnapshotBubbles";
 import { candlesQuery } from "@/lib/queryClient";
 import { getThemeColors } from "@/lib/theme-colors";
+import { chartTimeOptions } from "@/lib/time";
 
 export interface SnapshotBubble {
   tick: number;
@@ -228,6 +229,8 @@ export function ExecutorChart({
       chartModuleRef.current = mod;
 
       const colors = getThemeColors();
+      // Axis and crosshair in the display zone, not lightweight-charts' UTC.
+      const chartTime = chartTimeOptions();
       const chart = mod.createChart(containerRef.current, {
         autoSize: true,
         layout: {
@@ -239,9 +242,10 @@ export function ExecutorChart({
           horzLines: { color: colors.grid },
         },
         crosshair: { mode: mod.CrosshairMode.Normal },
-        timeScale: { timeVisible: true, secondsVisible: false },
+        timeScale: { timeVisible: true, secondsVisible: false, tickMarkFormatter: chartTime.tickMarkFormatter },
         rightPriceScale: { borderVisible: false },
         localization: {
+          timeFormatter: chartTime.timeFormatter,
           priceFormatter: (price: number) => {
             if (Math.abs(price) >= 1000) return price.toFixed(2);
             if (Math.abs(price) >= 1) return price.toFixed(4);

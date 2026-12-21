@@ -50,6 +50,7 @@ import {
   hostApi,
   pctTone,
 } from "@/lib/host-api";
+import { formatServerStamp, tz } from "@/lib/time";
 
 /** How often the page polls while open. The engine computes rates between polls. */
 const POLL_MS = 3_000;
@@ -102,10 +103,10 @@ function historyPoints(h: HostHistory): LivePoint[] {
   const multiDay = h.window_sec > 86400;
   return h.points.map((p) => {
     const d = new Date(p.t * 1000);
-    const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const time = d.toLocaleTimeString([], tz({ hour: "2-digit", minute: "2-digit" }));
     return {
       ...p,
-      label: multiDay ? `${d.toLocaleDateString([], { day: "2-digit", month: "2-digit" })} ${time}` : time,
+      label: multiDay ? `${d.toLocaleDateString([], tz({ day: "2-digit", month: "2-digit" }))} ${time}` : time,
     };
   });
 }
@@ -125,11 +126,11 @@ const STATUS_LABEL: Record<HostSnapshot["status"], string> = {
 function toPoint(s: HostSnapshot): LivePoint {
   return {
     t: s.ts,
-    label: new Date(s.ts * 1000).toLocaleTimeString([], {
+    label: new Date(s.ts * 1000).toLocaleTimeString([], tz({
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
-    }),
+    })),
     cpu: s.cpu.percent,
     mem: s.memory.percent,
     swap: s.memory.swap_percent,
@@ -354,7 +355,7 @@ const DECISION: Record<MaintenanceDecision, { label: string; tone: BadgeTone }> 
 };
 
 function when(ts: number | null | undefined): string {
-  return ts ? new Date(ts * 1000).toLocaleString() : "never";
+  return ts ? new Date(ts * 1000).toLocaleString(undefined, tz()) : "never";
 }
 
 function MaintenanceCard({ snap }: { snap: HostSnapshot }) {
@@ -417,7 +418,7 @@ function MaintenanceCard({ snap }: { snap: HostSnapshot }) {
             <ul className="space-y-1.5 text-xs">
               {m.recent_upgrades.map((r) => (
                 <li key={`${r.date}-${r.source}`} className="flex gap-2">
-                  <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]">{r.date}</span>
+                  <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]">{formatServerStamp(r.date)}</span>
                   <Badge tone={r.source === "auto" ? "success" : "neutral"}>{r.source}</Badge>
                   <span className="truncate" title={r.packages.join(", ")}>
                     {r.count} pkg · {r.packages.slice(0, 6).join(", ")}
@@ -687,7 +688,7 @@ export function Host() {
         ? "Loading history…"
         : history.first_ts === null
           ? "No history yet: Condor records a point a minute from its start."
-          : `Recording since ${new Date(history.first_ts * 1000).toLocaleString()}: not enough points yet.`;
+          : `Recording since ${new Date(history.first_ts * 1000).toLocaleString(undefined, tz())}: not enough points yet.`;
   const span = recorded
     ? `${chartPeriodLabel(period)}${history ? `, ${bucketPhrase(history.bucket_sec)} buckets` : ""}`
     : "live, last 10 minutes";
@@ -714,7 +715,7 @@ export function Host() {
               {STATUS_LABEL[snap.status]}
             </Badge>
             <span className="hidden text-xs text-[var(--color-text-muted)] sm:inline">
-              Live · {new Date(dataUpdatedAt).toLocaleTimeString()}
+              Live · {new Date(dataUpdatedAt).toLocaleTimeString(undefined, tz())}
             </span>
           </div>
         }
@@ -919,12 +920,12 @@ export function Host() {
           <dl className="space-y-2 text-sm">
             {[
               ["Uptime", formatDuration(host.uptime_sec)],
-              ["Booted", new Date(host.boot_time * 1000).toLocaleString()],
+              ["Booted", new Date(host.boot_time * 1000).toLocaleString(undefined, tz())],
               ["Updates pending", updates.pending ?? "unknown"],
               ["Security updates", updates.security ?? "unknown"],
               [
                 "Last apt update",
-                updates.last_update ? new Date(updates.last_update * 1000).toLocaleString() : "unknown",
+                updates.last_update ? new Date(updates.last_update * 1000).toLocaleString(undefined, tz()) : "unknown",
               ],
               ["Reboot required", reboot.required ? "yes" : "no"],
               [
