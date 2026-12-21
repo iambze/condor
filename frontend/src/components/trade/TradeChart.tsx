@@ -10,6 +10,7 @@ import { createOverlayTooltipView, getExecutorColor, type ExecutorOverlay } from
 import { getThemeColors, pnlHexColor, withAlpha } from "@/lib/theme-colors";
 import { roundToPricePrecision } from "@/lib/formatters";
 import { keptLookbackSeconds } from "@/lib/gridExecutor";
+import { frameAutoscale, overlayPriceLevels, selectionLogicalRange } from "@/lib/chartFraming";
 import { queryClient } from "@/lib/queryClient";
 import { createDragHitPrimitive, type DragTarget } from "./priceLineDrag";
 import { usePriceLineDrag } from "./usePriceLineDrag";
@@ -82,6 +83,11 @@ function formatSpan(seconds: number): string {
   if (seconds >= 86400) return `${+(seconds / 86400).toFixed(1)}d`;
   if (seconds >= 3600) return `${+(seconds / 3600).toFixed(1)}h`;
   return `${Math.round(seconds / 60)}m`;
+}
+
+/** Autoscale that also fits `levels` (the selected executor's prices). */
+function makeAutoscaleProvider(levels: readonly number[]) {
+  return (original: () => import("lightweight-charts").AutoscaleInfo | null) => frameAutoscale(original(), levels);
 }
 
 function toBar(c: CandleData) {
@@ -178,6 +184,9 @@ export function TradeChart({
   const chartModuleRef = useRef<typeof import("lightweight-charts") | null>(null);
   const chartRef = useRef<import("lightweight-charts").IChartApi | null>(null);
   const seriesRef = useRef<import("lightweight-charts").ISeriesApi<"Candlestick"> | null>(null);
+  // Price levels of the selected executor (entry, SL, TP, limit…). The series'
+  // autoscale widens to include them, so a selection is shown whole.
+  const frameLevelsRef = useRef<number[]>([]);
   // Exact price under the pointer, never snapped to the hovered candle's close:
   // the crosshair is free vertically, so this is the price the axis label shows
   // and the only one a click or a measurement may report.
@@ -400,6 +409,7 @@ export function TradeChart({
         wickUpColor: colors.up,
         wickDownColor: colors.down,
         borderVisible: false,
+        autoscaleInfoProvider: makeAutoscaleProvider(frameLevelsRef.current),
         ...(pricePrecision != null && {
           priceFormat: { type: "price" as const, precision: pricePrecision, minMove: 1 / 10 ** pricePrecision },
         }),
@@ -706,8 +716,9 @@ export function TradeChart({
     drawnRef.current = { key, bars: candles };
 
     // Every full render is a new picture — a market, a range, or the history a
-    // backfill just brought in — so the view fits it. Live ticks never get here.
-    chartRef.current?.timeScale().fitContent();
+    // backfill just brought in — so the view fits it, or re-frames the selected
+    // executor in the new bars. Live ticks never get here.
+    if (!frameSelectionRef.current()) chartRef.current?.timeScale().fitContent();
   }, [candles, chartReady, server, connector, pair, interval, poolAddress, lookbackSeconds]);
 
   // ── Real-time candle updates via candle store listener ──
@@ -1071,30 +1082,50 @@ export function TradeChart({
     }
   }, [filteredOverlays, selectedExecutorId, chartReady]);
 
-  // ── Zoom to selected executor (one-time action) ──
+  // ── Auto-frame the selected executor ──
+  // Time: its lifetime plus context counted in bars of the current interval.
+  // Price: the candles' range widened to every level it carries. Done once per
+  // selection (and again when a new candle set lands, e.g. an interval switch),
+  // never on overlay refreshes -- a manual pan/zoom in between is left alone.
+  const selectedOverlay = useMemo(
+    () => (selectedExecutorId ? filteredOverlays?.find((o) => o.executorId === selectedExecutorId) ?? null : null),
+    [selectedExecutorId, filteredOverlays],
+  );
+  const selectedOverlayRef = useRef<ExecutorOverlay | null>(null);
+  selectedOverlayRef.current = selectedOverlay;
+
+  /** Frame the chart on the selected executor; false when there is none. */
+  const frameSelection = useCallback((): boolean => {
+    const overlay = selectedOverlayRef.current;
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    if (!overlay || !chart || !series) return false;
+    const bars = drawnRef.current?.bars ?? [];
+    const range = selectionLogicalRange(bars.map((b) => b.timestamp), overlay.timeRange);
+    if (!range) return false;
+    frameLevelsRef.current = overlayPriceLevels(overlay);
+    // A fresh provider makes the series recompute its autoscale right away.
+    series.applyOptions({ autoscaleInfoProvider: makeAutoscaleProvider(frameLevelsRef.current) });
+    chart.priceScale("right").applyOptions({ autoScale: true });
+    chart.timeScale().setVisibleLogicalRange(range);
+    return true;
+  }, []);
+  const frameSelectionRef = useRef(frameSelection);
+  frameSelectionRef.current = frameSelection;
+
   useEffect(() => {
-    if (!selectedExecutorId || !chartRef.current || !filteredOverlays?.length) return;
-    // Only zoom once per selection — don't re-zoom on overlay data refresh
-    if (lastZoomedIdRef.current === selectedExecutorId) return;
-    const overlay = filteredOverlays.find((o) => o.executorId === selectedExecutorId);
-    if (!overlay) return;
+    if (!selectedOverlay || !chartReady) return;
+    if (lastZoomedIdRef.current === selectedOverlay.executorId) return;
+    if (frameSelection()) lastZoomedIdRef.current = selectedOverlay.executorId;
+  }, [selectedOverlay, chartReady, frameSelection]);
 
-    lastZoomedIdRef.current = selectedExecutorId;
-
-    const toSec = (ts: number) => (ts > 1e12 ? Math.floor(ts / 1000) : ts);
-    const start = toSec(overlay.timeRange.start);
-    const end = toSec(overlay.timeRange.end);
-    const padding = Math.max((end - start) * 0.3, 300);
-
-    chartRef.current.timeScale().setVisibleRange({
-      from: (start - padding) as import("lightweight-charts").UTCTimestamp,
-      to: (end + padding) as import("lightweight-charts").UTCTimestamp,
-    });
-  }, [selectedExecutorId, filteredOverlays]);
-
-  // Reset zoom tracking when executor is deselected
+  // Deselect: back to the candles' own price range; the time view stays put.
   useEffect(() => {
-    if (!selectedExecutorId) lastZoomedIdRef.current = null;
+    if (selectedExecutorId) return;
+    lastZoomedIdRef.current = null;
+    if (!frameLevelsRef.current.length) return;
+    frameLevelsRef.current = [];
+    seriesRef.current?.applyOptions({ autoscaleInfoProvider: makeAutoscaleProvider([]) });
   }, [selectedExecutorId]);
 
   // Keep overlaysRef in sync for tooltip
