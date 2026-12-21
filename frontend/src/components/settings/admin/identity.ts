@@ -13,6 +13,7 @@
  */
 
 import type { AdminPerson } from "@/lib/admin-api";
+import { tz } from "@/lib/time";
 
 /** The subset of a person this module needs — so a partial row can use it too. */
 export type Named = Pick<
@@ -53,11 +54,11 @@ export function initials(p: Named): string {
 /** "1 Mar 2026", for the dates that are a fact rather than a duration. */
 export function formatDate(epochSeconds: number): string {
   if (!epochSeconds) return "";
-  return new Date(epochSeconds * 1000).toLocaleDateString(undefined, {
+  return new Date(epochSeconds * 1000).toLocaleDateString(undefined, tz({
     day: "numeric",
     month: "short",
     year: "numeric",
-  });
+  }));
 }
 
 /** How the role reads in the UI, including the id that holds a grant and nothing else. */

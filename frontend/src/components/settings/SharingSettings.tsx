@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 
 import { api, type SharingState } from "@/lib/api";
+import { tz } from "@/lib/time";
 
 const SHARES_KEY = ["shared-conversations"] as const;
 const SETTINGS_KEY = ["sharing-settings"] as const;
@@ -51,11 +52,11 @@ const CHOICES: { value: SharingState; label: string; detail: string }[] = [
 
 function when(iso: string | null): string {
   if (!iso) return "";
-  return new Date(iso).toLocaleDateString(undefined, {
+  return new Date(iso).toLocaleDateString(undefined, tz({
     month: "short",
     day: "numeric",
     year: "numeric",
-  });
+  }));
 }
 
 /**

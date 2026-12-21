@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 
 import { closedTotals, closedTradesQuery } from "@/lib/closedTrades";
+import { zonedParts } from "@/lib/time";
 import { HyperliquidWalletForm } from "./HyperliquidWalletForm";
 import { formatPriceSig, pnlColor } from "@/lib/formatters";
 
@@ -14,9 +15,9 @@ function fmtUsd(v: number): string {
 }
 
 function fmtDate(ms: number): string {
-  const d = new Date(ms);
+  const d = zonedParts(ms);
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${pad(d.day)}/${pad(d.month)} ${pad(d.hour)}:${pad(d.minute)}`;
 }
 
 function fmtSize(v: number): string {

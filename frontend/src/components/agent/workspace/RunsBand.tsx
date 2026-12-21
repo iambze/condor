@@ -17,6 +17,7 @@ import { SessionExecutors } from "@/components/agent/session/SessionExecutors";
 import { OutsideWindow } from "@/components/agent/workspace/OutsideWindow";
 import { api, type AgentRunRow } from "@/lib/api";
 import { parseJournal } from "@/lib/parse-agent";
+import { formatServerStamp } from "@/lib/time";
 
 /**
  * The Runs band: every run this agent has had, beside what the selected one opens.
@@ -296,7 +297,7 @@ function SessionTicks({
                         )}
                       </span>
                       <span className="shrink-0 font-mono text-[10px] text-[var(--color-text-muted)]">
-                        {entry.timestamp}
+                        {formatServerStamp(entry.timestamp)}
                       </span>
                     </span>
                     {deeds.length > 0 && (

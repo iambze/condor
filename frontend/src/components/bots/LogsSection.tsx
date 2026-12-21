@@ -1,12 +1,13 @@
 import { useState } from "react";
 
 import type { BotLogEntry } from "@/lib/api";
+import { tz } from "@/lib/time";
 
 function formatLogTime(ts?: number): string {
   if (!ts) return "";
   try {
     const d = new Date(ts * 1000);
-    return d.toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return d.toLocaleTimeString("en-US", tz({ hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }));
   } catch {
     return "";
   }

@@ -47,6 +47,7 @@ import { RoutineResultView } from "./RoutineResultView";
 import { RoutinesHome } from "./RoutinesHome";
 import { ROUTINE_RAIL_OPEN_KEY } from "@/lib/sessionState";
 import { ScheduleDropdown } from "./ScheduleDropdown";
+import { tz } from "@/lib/time";
 
 /**
  * The conversation a run launched from here belongs to.
@@ -1250,12 +1251,12 @@ export function ReportBrowser({
                   </option>
                   {reports.slice(10).map((r, i) => (
                     <option key={r.id} value={i + 10}>
-                      {new Date(r.created_at).toLocaleString(undefined, {
+                      {new Date(r.created_at).toLocaleString(undefined, tz({
                         month: "short",
                         day: "numeric",
                         hour: "2-digit",
                         minute: "2-digit",
-                      })}
+                      }))}
                       {r.title !== reports[0]?.title ? ` — ${r.title}` : ""}
                     </option>
                   ))}
