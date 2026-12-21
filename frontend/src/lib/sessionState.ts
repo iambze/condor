@@ -269,6 +269,9 @@ export const BUBBLE_OPEN_KEY = "condor_bubble_open";
  */
 export const TRADE_BOTTOM_PANE_KEY = "condor_trade_bottom_pane";
 
+/** The display time zone the server last gave (IANA name); absent = the browser's. */
+export const DISPLAY_TZ_KEY = "condor_display_tz";
+
 /** Whether the Portfolio's tabbed pane is unfolded; same reading as the Trade one. */
 export const PORTFOLIO_PANE_KEY = "condor_portfolio_pane";
 

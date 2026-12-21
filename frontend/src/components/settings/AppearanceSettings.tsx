@@ -1,7 +1,11 @@
-import { Check, Eye, Moon, Music, Sun } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Check, Clock, Eye, Moon, Music, Sun } from "lucide-react";
+import { useMemo, useState } from "react";
 
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { AMBIANCES, useTheme, type Ambiance, type Theme } from "@/hooks/useTheme";
+import { api } from "@/lib/api";
+import { browserTimeZone, getChosenTimeZone, setDisplayTimeZone, useDisplayTimeZone } from "@/lib/time";
 
 const AMBIANCE_LABEL: Record<Ambiance, string> = {
   condor: "Condor",
@@ -147,6 +151,91 @@ export function AppearanceSettings() {
           </span>
         </div>
       </section>
+
+      <TimeZoneSection />
     </div>
+  );
+}
+
+/** Every IANA zone the browser knows, UTC first. */
+function zoneList(): string[] {
+  const intl = Intl as unknown as { supportedValuesOf?: (k: string) => string[] };
+  const all = intl.supportedValuesOf?.("timeZone") ?? [];
+  return ["UTC", ...all.filter((z) => z !== "UTC")];
+}
+
+function nowIn(timeZone: string): string {
+  return new Date().toLocaleString("en-GB", {
+    timeZone,
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
+}
+
+/**
+ * The zone every time in the dashboard is shown in. Display only: what is
+ * stored, scheduled and computed stays in UTC. Kept on the server, per user,
+ * so another browser or the phone reads the same.
+ */
+function TimeZoneSection() {
+  const queryClient = useQueryClient();
+  const active = useDisplayTimeZone();
+  const [chosen, setChosen] = useState<string | null>(getChosenTimeZone());
+  const zones = useMemo(() => zoneList(), []);
+  const browser = browserTimeZone();
+  const save = useMutation({
+    mutationFn: (tz: string | null) => api.updateDisplaySettings(tz),
+    onSuccess: (data) => {
+      queryClient.setQueryData(["settings", "display"], data);
+      setDisplayTimeZone(data.timezone);
+    },
+  });
+
+  return (
+    <section className="border-t border-[var(--color-border)] pt-8">
+      <div className="flex items-start justify-between gap-6">
+        <div>
+          <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--color-text)]">
+            <Clock className="h-4 w-4" />
+            Time zone
+          </h3>
+          <p className="mt-1 max-w-md text-xs text-[var(--color-text-muted)]">
+            Every time in the dashboard — charts, tables, agent journals — is shown in this zone.
+            Display only: data and schedules stay in UTC. Agents&apos; own prose keeps the UTC
+            times they write.
+          </p>
+        </div>
+        <select
+          aria-label="Time zone"
+          value={chosen ?? ""}
+          disabled={save.isPending}
+          onChange={(e) => {
+            const tz = e.target.value || null;
+            setChosen(tz);
+            save.mutate(tz);
+          }}
+          className="w-64 shrink-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-sm text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none"
+        >
+          <option value="">Browser ({browser})</option>
+          {zones.map((z) => (
+            <option key={z} value={z}>
+              {z.replace(/_/g, " ")}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="mt-5 flex flex-wrap items-center gap-6 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3 text-sm">
+        <span className="text-2xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">Now</span>
+        <span className="tabular-nums">{nowIn(active)}</span>
+        {active !== "UTC" && (
+          <span className="tabular-nums text-[var(--color-text-muted)]">{nowIn("UTC")}</span>
+        )}
+        {save.isError && <span className="text-xs text-[var(--color-red)]">Could not save the time zone</span>}
+      </div>
+    </section>
   );
 }

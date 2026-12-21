@@ -5,14 +5,15 @@ import { Loader2 } from "lucide-react";
 import type { HyperliquidHistoricalOrder } from "@/lib/api";
 import { formatPriceSig } from "@/lib/formatters";
 import { orderHistoryQuery } from "@/lib/orderHistory";
+import { zonedParts } from "@/lib/time";
 import { HyperliquidWalletForm } from "./HyperliquidWalletForm";
 
 const REFETCH_MS = 60_000;
 const PERP_CONNECTOR = "hyperliquid_perpetual";
 function fmtDate(ms: number): string {
-  const d = new Date(ms);
+  const d = zonedParts(ms);
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return `${pad(d.day)}/${pad(d.month)} ${pad(d.hour)}:${pad(d.minute)}:${pad(d.second)}`;
 }
 
 function fmtSize(v: number): string {

@@ -15,6 +15,7 @@ import { ReportViewer } from "@/components/routines/ReportViewer";
 import { api, type AgentPerformance, type StrategyUnavailable } from "@/lib/api";
 import type { Decision, ParsedJournal } from "@/lib/parse-agent";
 import { unavailableLabel } from "@/lib/strategy-unavailable";
+import { formatServerStamp } from "@/lib/time";
 
 /**
  * What this run is and what it did, with nothing to click first (FEAT-119).
@@ -191,7 +192,7 @@ export function NowView({
           )}
           {last?.time && (
             <span className="text-[10px] font-medium normal-case tracking-normal text-[var(--color-text-muted)]">
-              {last.time}
+              {formatServerStamp(last.time)}
             </span>
           )}
         </h3>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useCondorWebSocket } from "@/hooks/useWebSocket";
+import { tz } from "@/lib/time";
 
 interface Trade {
   price: number;
@@ -19,7 +20,7 @@ const MAX_TRADES = 50;
 
 function formatTime(ts: number): string {
   const d = new Date(ts > 1e12 ? ts : ts * 1000);
-  return d.toLocaleTimeString("en-US", { hour12: false });
+  return d.toLocaleTimeString("en-US", tz({ hour12: false }));
 }
 
 function formatPrice(n: number): string {

@@ -26,6 +26,7 @@ import {
   isExecutorActive,
 } from "@/lib/formatters";
 import { tradeHref } from "@/lib/chartFocus";
+import { tz } from "@/lib/time";
 
 // ── Sort types ──
 
@@ -842,14 +843,14 @@ export function DetailPanel({
                 <div className="flex justify-between py-0.5">
                   <span className="text-[var(--color-text-muted)]">Created</span>
                   <span className="font-medium tabular-nums">
-                    {new Date(executor.timestamp * 1000).toLocaleString()} ({formatAge(executor.timestamp)} ago)
+                    {new Date(executor.timestamp * 1000).toLocaleString(undefined, tz())} ({formatAge(executor.timestamp)} ago)
                   </span>
                 </div>
                 {executor.close_timestamp > 0 && (
                   <div className="flex justify-between py-0.5">
                     <span className="text-[var(--color-text-muted)]">Closed</span>
                     <span className="font-medium tabular-nums">
-                      {new Date(executor.close_timestamp * 1000).toLocaleString()}
+                      {new Date(executor.close_timestamp * 1000).toLocaleString(undefined, tz())}
                     </span>
                   </div>
                 )}

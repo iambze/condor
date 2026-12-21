@@ -29,6 +29,7 @@ import {
 } from "@/lib/backup-api";
 import { formatRelativeTime } from "@/lib/formatters";
 import { formatBytes } from "@/lib/host-api";
+import { formatServerStamp } from "@/lib/time";
 
 /**
  * Configuration backups, for the admin.
@@ -159,7 +160,7 @@ function StatusCard({ st, onChange }: CardProps) {
                 <XCircle className="h-4 w-4 text-[var(--color-red)]" />
               )}
               {st.last_result.at
-                ? `${st.last_result.at} (${formatRelativeTime(st.last_result.at)})`
+                ? `${formatServerStamp(st.last_result.at)} (${formatRelativeTime(st.last_result.at)})`
                 : st.last_result.line}
             </>
           ) : (
