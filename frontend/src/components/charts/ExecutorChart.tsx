@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { PairLabel } from "@/components/executor/PairLabel";
 import { useRates } from "@/hooks/useRates";
 import { api, type ExecutorInfo } from "@/lib/api";
+import { frameAutoscale, overlayPriceLevels, selectionLogicalRange } from "@/lib/chartFraming";
 import {
   computeMultiOverlays,
   createOverlayTooltipView,
@@ -117,6 +118,7 @@ function overlayDrawKey(overlays: ExecutorOverlay[]): string {
         o.status,
         o.pnl,
         box && [box.startTime, box.endTime, box.startPrice, box.endPrice, box.limitPrice ?? "", box.color].join(","),
+        o.priceLines.map((l) => `${l.price}:${l.label}:${l.color}:${l.style}`).join("~"),
         seg && [seg.entryTime, seg.entryPrice, seg.exitTime, seg.exitPrice, seg.color].join(","),
       ].join("|");
     })
@@ -143,6 +145,7 @@ export function ExecutorChart({
   const chartRef = useRef<import("lightweight-charts").IChartApi | null>(null);
   const seriesRef = useRef<import("lightweight-charts").ISeriesApi<"Candlestick"> | null>(null);
   const segmentSeriesRef = useRef<import("lightweight-charts").ISeriesApi<"Line">[]>([]);
+  const priceLinesRef = useRef<import("lightweight-charts").IPriceLine[]>([]);
   const gridVerticalLinesRef = useRef<GridVerticalLine[]>([]);
   const overlaysRef = useRef<ExecutorOverlay[]>([]);
   const initializedRef = useRef(false);
@@ -477,7 +480,13 @@ export function ExecutorChart({
     });
     seriesRef.current.setData(mapped);
     if (!initializedRef.current) {
-      chartRef.current?.timeScale().fitContent();
+      const ov = overlaysRef.current;
+      const times = mapped.map((m) => m.time as number);
+      // One executor: frame its lifetime with room on the right. Anything
+      // else: show every candle.
+      const range = ov.length === 1 ? selectionLogicalRange(times, ov[0].timeRange) : null;
+      if (range) chartRef.current?.timeScale().setVisibleLogicalRange(range);
+      else chartRef.current?.timeScale().fitContent();
       initializedRef.current = true;
     }
   }, [candles, chartReady]);
@@ -507,6 +516,41 @@ export function ExecutorChart({
     }
     gridVerticalLinesRef.current = [];
     segmentSeriesRef.current = [];
+
+    // Full-width levels (entry, SL, TP, limit, time limit…) — only when a single
+    // executor is on screen: several would stack unreadable lines.
+    for (const pl of priceLinesRef.current) {
+      try { series.removePriceLine(pl); } catch { /* ok */ }
+    }
+    priceLinesRef.current = [];
+    if (overlays.length === 1) {
+      const styleMap: Record<string, number> = {
+        solid: mod.LineStyle.Solid,
+        dashed: mod.LineStyle.Dashed,
+        dotted: mod.LineStyle.Dotted,
+      };
+      for (const pl of overlays[0].priceLines) {
+        if (!(pl.price > 0)) continue;
+        priceLinesRef.current.push(
+          series.createPriceLine({
+            price: pl.price,
+            color: pl.color,
+            lineWidth: (pl.lineWidth ?? 1) as import("lightweight-charts").LineWidth,
+            lineStyle: styleMap[pl.style] ?? mod.LineStyle.Solid,
+            axisLabelVisible: true,
+            title: pl.label,
+          }),
+        );
+      }
+    }
+
+    // Autoscale on the candles plus every level of the one executor shown, so
+    // SL/TP stay on screen. Several executors: the candles alone.
+    const levels = overlays.length === 1 ? overlayPriceLevels(overlays[0]) : [];
+    series.applyOptions({
+      autoscaleInfoProvider: (original: () => import("lightweight-charts").AutoscaleInfo | null) =>
+        frameAutoscale(original(), levels),
+    });
 
     const isMulti = overlays.length > 1;
 
