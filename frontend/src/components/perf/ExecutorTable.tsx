@@ -25,6 +25,7 @@ import {
   formatPct,
   isExecutorActive,
 } from "@/lib/formatters";
+import { tradeHref } from "@/lib/chartFocus";
 
 // ── Sort types ──
 
@@ -503,7 +504,7 @@ export function DetailPanel({
           </h2>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => navigate(`/trade?connector=${encodeURIComponent(executor.connector)}&pair=${encodeURIComponent(executor.trading_pair)}`)}
+              onClick={() => navigate(tradeHref(executor.connector, executor.trading_pair, { kind: "executor", id: executor.id }))}
               className="flex items-center gap-1.5 rounded-md bg-[var(--color-surface)] border border-[var(--color-border)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--color-surface-hover)] transition-colors"
             >
               <TrendingUp className="h-3 w-3" />

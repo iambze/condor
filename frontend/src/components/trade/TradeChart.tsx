@@ -10,7 +10,7 @@ import { createOverlayTooltipView, getExecutorColor, type ExecutorOverlay } from
 import { getThemeColors, pnlHexColor, withAlpha } from "@/lib/theme-colors";
 import { roundToPricePrecision } from "@/lib/formatters";
 import { keptLookbackSeconds } from "@/lib/gridExecutor";
-import { frameAutoscale, overlayPriceLevels, selectionLogicalRange } from "@/lib/chartFraming";
+import { frameAutoscale, overlayFrameTarget, selectionLogicalRange, type FrameTarget } from "@/lib/chartFraming";
 import { queryClient } from "@/lib/queryClient";
 import { createDragHitPrimitive, type DragTarget } from "./priceLineDrag";
 import { usePriceLineDrag } from "./usePriceLineDrag";
@@ -147,6 +147,8 @@ interface TradeChartProps {
   executorOverlays?: ExecutorOverlay[];
   positions?: ConsolidatedPosition[];
   selectedExecutorId?: string | null;
+  /** A selected order or position with no executor behind it, to frame. */
+  focusTarget?: FrameTarget | null;
   /** Callback when user clicks chart background to deselect executor */
   onExecutorDeselect?: () => void;
   /** Called once the series exists, with the chart's price mapping. */
@@ -176,6 +178,7 @@ export function TradeChart({
   executorOverlays,
   positions,
   selectedExecutorId,
+  focusTarget,
   onExecutorDeselect,
   onChartReady,
 }: TradeChartProps) {
@@ -716,9 +719,9 @@ export function TradeChart({
     drawnRef.current = { key, bars: candles };
 
     // Every full render is a new picture — a market, a range, or the history a
-    // backfill just brought in — so the view fits it, or re-frames the selected
-    // executor in the new bars. Live ticks never get here.
-    if (!frameSelectionRef.current()) chartRef.current?.timeScale().fitContent();
+    // backfill just brought in — so the view fits it (or completes the frame of
+    // a selection that was waiting for these bars). Live ticks never get here.
+    onCandlesReset.current();
   }, [candles, chartReady, server, connector, pair, interval, poolAddress, lookbackSeconds]);
 
   // ── Real-time candle updates via candle store listener ──
@@ -1082,51 +1085,86 @@ export function TradeChart({
     }
   }, [filteredOverlays, selectedExecutorId, chartReady]);
 
-  // ── Auto-frame the selected executor ──
-  // Time: its lifetime plus context counted in bars of the current interval.
-  // Price: the candles' range widened to every level it carries. Done once per
-  // selection (and again when a new candle set lands, e.g. an interval switch),
-  // never on overlay refreshes -- a manual pan/zoom in between is left alone.
+  // ── Auto-frame the selection ──
+  // The selected executor, or else a bare `focusTarget` (an order or position
+  // with no executor behind it). Time: its lifetime plus context counted in
+  // bars of the current interval. Price: the candles' range widened to every
+  // level it carries, for as long as it stays selected.
+  //
+  // The time frame is applied once per selection. A later range or interval
+  // switch shows what its button says -- only the price levels stay included --
+  // except right after selecting something older than the loaded candles: the
+  // page widens the range for it, and that one reload completes the frame.
   const selectedOverlay = useMemo(
     () => (selectedExecutorId ? filteredOverlays?.find((o) => o.executorId === selectedExecutorId) ?? null : null),
     [selectedExecutorId, filteredOverlays],
   );
-  const selectedOverlayRef = useRef<ExecutorOverlay | null>(null);
-  selectedOverlayRef.current = selectedOverlay;
+  const frameTarget = useMemo<FrameTarget | null>(
+    () => (selectedOverlay ? overlayFrameTarget(selectedOverlay) : focusTarget ?? null),
+    [selectedOverlay, focusTarget],
+  );
+  const frameTargetRef = useRef<FrameTarget | null>(null);
+  frameTargetRef.current = frameTarget;
+  // Key of a selection whose time frame still waits for older candles.
+  const pendingFrameRef = useRef<string | null>(null);
 
-  /** Frame the chart on the selected executor; false when there is none. */
+  /** Frame the chart on the current target; false when there is none. */
   const frameSelection = useCallback((): boolean => {
-    const overlay = selectedOverlayRef.current;
+    const target = frameTargetRef.current;
     const chart = chartRef.current;
     const series = seriesRef.current;
-    if (!overlay || !chart || !series) return false;
+    if (!target || !chart || !series) return false;
     const bars = drawnRef.current?.bars ?? [];
-    const range = selectionLogicalRange(bars.map((b) => b.timestamp), overlay.timeRange);
+    const range = selectionLogicalRange(bars.map((b) => b.timestamp), target.timeRange);
     if (!range) return false;
-    frameLevelsRef.current = overlayPriceLevels(overlay);
-    // A fresh provider makes the series recompute its autoscale right away.
-    series.applyOptions({ autoscaleInfoProvider: makeAutoscaleProvider(frameLevelsRef.current) });
+    applyFrameLevels(target.levels);
     chart.priceScale("right").applyOptions({ autoScale: true });
     chart.timeScale().setVisibleLogicalRange(range);
+    const start = target.timeRange.start > 1e12 ? target.timeRange.start / 1000 : target.timeRange.start;
+    pendingFrameRef.current = bars[0].timestamp > start ? target.key : null;
     return true;
   }, []);
-  const frameSelectionRef = useRef(frameSelection);
-  frameSelectionRef.current = frameSelection;
+
+  /** Make the series' autoscale include `levels` (none: the candles alone). */
+  function applyFrameLevels(levels: number[]) {
+    frameLevelsRef.current = levels;
+    // A fresh provider makes the series recompute its autoscale right away.
+    seriesRef.current?.applyOptions({ autoscaleInfoProvider: makeAutoscaleProvider(levels) });
+  }
+
+  /** On a full candle reload: complete a pending frame, else fit the range. */
+  const onCandlesReset = useRef(() => {});
+  onCandlesReset.current = () => {
+    const target = frameTargetRef.current;
+    if (target && pendingFrameRef.current === target.key) {
+      pendingFrameRef.current = null;
+      if (frameSelection()) {
+        pendingFrameRef.current = null;
+        lastZoomedIdRef.current = target.key;
+        return;
+      }
+    }
+    chartRef.current?.timeScale().fitContent();
+  };
 
   useEffect(() => {
-    if (!selectedOverlay || !chartReady) return;
-    if (lastZoomedIdRef.current === selectedOverlay.executorId) return;
-    if (frameSelection()) lastZoomedIdRef.current = selectedOverlay.executorId;
-  }, [selectedOverlay, chartReady, frameSelection]);
-
-  // Deselect: back to the candles' own price range; the time view stays put.
-  useEffect(() => {
-    if (selectedExecutorId) return;
-    lastZoomedIdRef.current = null;
-    if (!frameLevelsRef.current.length) return;
-    frameLevelsRef.current = [];
-    seriesRef.current?.applyOptions({ autoscaleInfoProvider: makeAutoscaleProvider([]) });
-  }, [selectedExecutorId]);
+    if (!chartReady) return;
+    if (!frameTarget) {
+      lastZoomedIdRef.current = null;
+      pendingFrameRef.current = null;
+      if (frameLevelsRef.current.length) applyFrameLevels([]);
+      return;
+    }
+    if (lastZoomedIdRef.current === frameTarget.key) {
+      // Same selection, refreshed data (a trailing stop moved…): keep the
+      // levels current without touching the view.
+      if (frameLevelsRef.current.join() !== frameTarget.levels.join()) applyFrameLevels(frameTarget.levels);
+      return;
+    }
+    if (frameSelection()) lastZoomedIdRef.current = frameTarget.key;
+    // No candles drawn yet: the first reload frames it.
+    else pendingFrameRef.current = frameTarget.key;
+  }, [frameTarget, chartReady, frameSelection]);
 
   // Keep overlaysRef in sync for tooltip
   useEffect(() => {

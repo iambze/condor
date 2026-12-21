@@ -461,7 +461,7 @@ describe("Portfolio Orders tab", () => {
 
     expect(button("Orders")?.textContent).toContain("(1)");
     const link = [...container.querySelectorAll("a")].find((a) => a.textContent === "UNI-USD");
-    expect(link?.getAttribute("href")).toBe("/trade?connector=hyperliquid_perpetual&pair=UNI-USD");
+    expect(link?.getAttribute("href")).toBe("/trade?connector=hyperliquid_perpetual&pair=UNI-USD&focus=order%3Ao1");
     // Read-only: no cancel control on the Portfolio.
     expect(button("Cancel")).toBeUndefined();
   });
