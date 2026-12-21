@@ -773,7 +773,27 @@ class LoopSupervisor:
             user_id=user_id,
             server_pinned=pinned_server,
         )
-        await engine.start()
+        # Claim the new session on disk BEFORE the start awaits anything. The
+        # engine creates its session folder on construction but only writes a
+        # status once ``start`` has passed the preflight, which talks to the
+        # API. By then this boot has already retired the session being
+        # restarted, so a process going down inside that preflight (a crash, a
+        # bind error on the web port, systemd stopping it) left a folder with
+        # no status at all: the next boot had nothing that asked to be
+        # restarted, and the loop stayed dead for good. Recorded RUNNING under
+        # this boot's id, the next boot reads it as interrupted and restarts it.
+        self.record(engine, LoopState.RUNNING)
+        try:
+            await engine.start()
+        except Exception:
+            # A refused or failed start is reported to the owner by
+            # ``reconcile_boot`` as "restart failed", so it must not stay
+            # RUNNING on disk (PreflightFailed already wrote ERROR; this covers
+            # the rest). Only a start cut off by the process itself (a
+            # cancellation, which is not an ``Exception``) keeps RUNNING, so
+            # that the next boot retries it.
+            self.record(engine, LoopState.ERROR)
+            raise
         problem = await engine.wait_first_tick(FIRST_TICK_WAIT_SEC)
         if problem:
             # Nothing is left running under a restart that reported a failure:
