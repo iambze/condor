@@ -266,16 +266,10 @@ def _format_datetime(dt) -> str:
         return "N/A"
     if isinstance(dt, str):
         # Parse ISO format and format nicely
-        try:
-            from datetime import datetime
+        from condor.display_time import format_user_time
 
-            if "T" in dt:
-                parsed = datetime.fromisoformat(dt.replace("Z", "+00:00"))
-            else:
-                parsed = datetime.fromisoformat(dt)
-            return parsed.strftime("%b %d %H:%M")
-        except Exception:
-            return dt[:16] if len(dt) > 16 else dt
+        shown = format_user_time(dt, fmt="%b %d %H:%M")
+        return shown or (dt[:16] if len(dt) > 16 else dt)
     return str(dt)
 
 

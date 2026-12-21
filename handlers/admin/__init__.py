@@ -4,7 +4,6 @@ Only accessible by admin users.
 """
 
 import logging
-from datetime import datetime
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
@@ -52,8 +51,9 @@ def _format_timestamp(ts: float) -> str:
     """Format timestamp for display."""
     if not ts:
         return "N/A"
-    dt = datetime.fromtimestamp(ts)
-    return dt.strftime("%Y-%m-%d %H:%M")
+    from condor.display_time import format_user_time
+
+    return format_user_time(ts) or "N/A"
 
 
 @admin_required
