@@ -162,3 +162,37 @@ it("asks for confirmation before stopping a container", async () => {
   await flush();
   expect(dockerAction).toHaveBeenCalledWith("gateway", "stop");
 });
+
+it("shows the maintenance timer's last decision and update history", async () => {
+  getSnapshot.mockResolvedValue({
+    ...SNAP,
+    maintenance: {
+      installed: true,
+      policy: {
+        reboot_window: "04:00 UTC",
+        auto_sources: ["Ubuntu (security + updates)", "Tailscale"],
+        manual_sources: ["Docker"],
+        reboot_guard: "no running executor and no open position",
+      },
+      last_check: { ts: 1797825600, decision: "deferred", reason: "1 executor(s) running" },
+      deferred_since: 1797825600,
+      manual_updates: [{ package: "docker-ce", installed: "29.10.2", candidate: "29.11.0" }],
+      recent_upgrades: [{ date: "2026-12-19 06:43", source: "auto", packages: ["curl", "perl"], count: 2 }],
+    },
+  });
+  mount();
+  await flush();
+  const text = host.textContent ?? "";
+  expect(text).toContain("Automatic updates");
+  expect(text).toContain("reboot deferred");
+  expect(text).toContain("1 executor(s) running");
+  expect(text).toContain("docker-ce 29.10.2 → 29.11.0");
+  expect(text).toContain("2 pkg · curl, perl");
+});
+
+it("says how to install the timer when it is absent", async () => {
+  getSnapshot.mockResolvedValue({ ...SNAP, maintenance: { installed: false } });
+  mount();
+  await flush();
+  expect(host.textContent).toContain("Maintenance timer not installed");
+});
