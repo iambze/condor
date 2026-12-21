@@ -128,3 +128,23 @@ def test_history_route_validates_period(client):
     r = c.get("/api/v1/host/history?period=1W")
     assert r.status_code == 200
     assert r.json()["bucket_sec"] == 1800
+
+
+def test_connection_is_usable_from_another_thread(tmp_path):
+    """The sampler opens the DB in one pool thread and writes from others."""
+    import threading
+
+    conn = hh._connect(tmp_path / "h.sqlite3")
+    errors = []
+
+    def write():
+        try:
+            hh.write_row(conn, 600, dict.fromkeys(hh._COLS, 1.0))
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    t = threading.Thread(target=write)
+    t.start()
+    t.join()
+    conn.close()
+    assert errors == []
