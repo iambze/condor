@@ -374,22 +374,16 @@ function TokenBarChart({
   totalPortfolioValue,
   convertFromUsd,
   currencySymbol,
+  onHide,
 }: {
   tokens: { token: string; usd_value: number; connector: string }[];
   title: string;
+  onHide: () => void;
   totalPortfolioValue: number;
   convertFromUsd: (val: number) => number;
   currencySymbol: string;
 }) {
-  // Folded or not is remembered across visits, like the tabbed pane below.
-  const [open, setOpen] = useState(() => {
-    try { return localStorage.getItem(TOP_HOLDINGS_KEY) !== "0"; } catch { return true; }
-  });
-  useEffect(() => {
-    try { localStorage.setItem(TOP_HOLDINGS_KEY, open ? "1" : "0"); } catch { /* ok */ }
-  }, [open]);
   if (tokens.length === 0) return null;
-  const Chevron = open ? ChevronDown : ChevronRight;
   const maxVal = tokens[0]?.usd_value ?? 0;
   const chartColors = getChartColors();
 
@@ -397,14 +391,14 @@ function TokenBarChart({
     <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4 h-full flex flex-col">
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        className={`flex items-center gap-1 text-left text-sm font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)] ${open ? "mb-3" : ""}`}
+        onClick={onHide}
+        title="Hide Top Holdings"
+        className="mb-3 flex items-center gap-1 text-left text-sm font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
       >
-        <Chevron className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
         {title}
       </button>
-      {open && <div className="flex flex-col gap-2.5 flex-1 justify-center">
+      <div className="flex flex-col gap-2.5 flex-1 justify-center">
         {tokens.map((t, i) => {
           const barPct = maxVal > 0 ? (t.usd_value / maxVal) * 100 : 0;
           const allocPct = totalPortfolioValue > 0 ? (t.usd_value / totalPortfolioValue) * 100 : 0;
@@ -437,7 +431,7 @@ function TokenBarChart({
             </div>
           );
         })}
-      </div>}
+      </div>
     </div>
   );
 }
@@ -1294,6 +1288,14 @@ export function Portfolio() {
   useEffect(() => {
     try { localStorage.setItem(PORTFOLIO_PANE_KEY, paneOpen ? "1" : "0"); } catch { /* ok */ }
   }, [paneOpen]);
+  // The whole Top Holdings block can be hidden so the chart gets the width;
+  // remembered across visits, like the tabbed pane below.
+  const [holdingsOpen, setHoldingsOpen] = useState(() => {
+    try { return localStorage.getItem(TOP_HOLDINGS_KEY) !== "0"; } catch { return true; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(TOP_HOLDINGS_KEY, holdingsOpen ? "1" : "0"); } catch { /* ok */ }
+  }, [holdingsOpen]);
   // Session-local: the table opens on the biggest holdings first.
   const [balanceSort, setBalanceSort] = useState<BalanceSort>(DEFAULT_BALANCE_SORT);
   const setTab = (next: PortfolioTab) => setParam("tab", next === "assets" ? null : next);
@@ -1555,6 +1557,7 @@ export function Portfolio() {
   );
   allTokens.sort((a, b) => b.usd_value - a.usd_value);
   const topTokens = allTokens.slice(0, 8);
+  const showHoldings = holdingsOpen && connectors.length > 0 && topTokens.length > 0;
 
   return (
     <div className={`space-y-6 transition-opacity duration-300 ${isPlaceholderData ? "opacity-60" : "opacity-100"}`}>
@@ -1588,12 +1591,24 @@ export function Portfolio() {
           the holdings 1/5 — never narrower than 240px, where names and
           amounts would start to collide. */}
       <div className="flex flex-col lg:flex-row gap-4">
-        <div className={connectors.length > 0 && topTokens.length > 0 ? "lg:flex-[4] min-w-0" : "w-full"}>
+        <div className={showHoldings ? "lg:flex-[4] min-w-0" : "w-full"}>
+          {connectors.length > 0 && topTokens.length > 0 && !holdingsOpen && (
+            <div className="mb-1 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setHoldingsOpen(true)}
+                className="flex items-center gap-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+              >
+                <ChevronRight className="h-3 w-3" aria-hidden />
+                Show Top Holdings
+              </button>
+            </div>
+          )}
           <PortfolioEvolution server={server!} range={period} onRangeChange={setPeriod} convertFromUsd={convertFromUsd} currencySymbol={currencySymbol} />
         </div>
-        {connectors.length > 0 && topTokens.length > 0 && (
+        {showHoldings && (
           <div className="lg:flex-1 min-w-0 lg:min-w-[240px]">
-            <TokenBarChart tokens={topTokens} title="Top Holdings" totalPortfolioValue={totalUsd} convertFromUsd={convertFromUsd} currencySymbol={currencySymbol} />
+            <TokenBarChart tokens={topTokens} title="Top Holdings" onHide={() => setHoldingsOpen(false)} totalPortfolioValue={totalUsd} convertFromUsd={convertFromUsd} currencySymbol={currencySymbol} />
           </div>
         )}
       </div>
