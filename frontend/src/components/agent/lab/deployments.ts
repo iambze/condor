@@ -15,13 +15,13 @@ import { runParam } from "@/components/perf/agentFilter";
 import type { DeploymentRow } from "@/lib/api";
 
 /**
- * Bots first, then the controllers those bots ran, then standalone executors.
+ * Live rows first, then the closed ones; newest start first inside each group.
  *
- * That is the order the world was made in — a deploy carries its controllers,
- * and an executor the loop created itself belongs to neither — and it is the
- * order a reader scans for "what is this run running". Within a kind the rows
- * keep their start order, oldest first, so a run reads down the page the way it
- * happened.
+ * What a reader wants from "Deployed" is what is running now, so a live row
+ * never sits under a pile of closed ones, and the most recent deploy is the
+ * first thing in either group. The kind (bot, controller, executor) only breaks
+ * a tie between rows that started at the same moment, bots first, since a deploy
+ * carries its controllers.
  */
 const KIND_RANK: Record<DeploymentRow["kind"], number> = {
   bot: 0,
@@ -31,9 +31,9 @@ const KIND_RANK: Record<DeploymentRow["kind"], number> = {
 
 export function orderDeployments(rows: readonly DeploymentRow[]): DeploymentRow[] {
   return [...rows].sort((a, b) => {
-    const rank = KIND_RANK[a.kind] - KIND_RANK[b.kind];
-    if (rank !== 0) return rank;
-    return a.started_at - b.started_at;
+    if (a.live !== b.live) return a.live ? -1 : 1;
+    if (a.started_at !== b.started_at) return b.started_at - a.started_at;
+    return KIND_RANK[a.kind] - KIND_RANK[b.kind];
   });
 }
 
