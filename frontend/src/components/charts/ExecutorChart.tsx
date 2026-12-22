@@ -18,6 +18,7 @@ import { tsToSeconds } from "@/lib/formatters";
 import { geckoIntervalForSpan } from "@/lib/gecko-candles";
 import { parseSnapshotTs } from "@/hooks/useSnapshotBubbles";
 import { candlesQuery } from "@/lib/queryClient";
+import { attachPriceAxisWheel } from "@/lib/priceAxisWheel";
 import { getThemeColors } from "@/lib/theme-colors";
 
 export interface SnapshotBubble {
@@ -141,6 +142,7 @@ export function ExecutorChart({
   const snapshotTooltipRef = useRef<HTMLDivElement>(null);
   const bubblesRef = useRef<HTMLDivElement>(null);
   const chartModuleRef = useRef<typeof import("lightweight-charts") | null>(null);
+  const axisWheelOffRef = useRef<(() => void) | null>(null);
   const chartRef = useRef<import("lightweight-charts").IChartApi | null>(null);
   const seriesRef = useRef<import("lightweight-charts").ISeriesApi<"Candlestick"> | null>(null);
   const segmentSeriesRef = useRef<import("lightweight-charts").ISeriesApi<"Line">[]>([]);
@@ -262,6 +264,8 @@ export function ExecutorChart({
         borderVisible: false,
       });
       seriesRef.current = series;
+      // The wheel on the price axis zooms prices, not time.
+      axisWheelOffRef.current = attachPriceAxisWheel(containerRef.current, chart, series);
 
       // One cached tooltip card per chart instance, torn down with the chart.
       const tooltipView = createOverlayTooltipView();
@@ -428,6 +432,8 @@ export function ExecutorChart({
 
     return () => {
       cancelled = true;
+      axisWheelOffRef.current?.();
+      axisWheelOffRef.current = null;
       if (chartRef.current) {
         chartRef.current.remove();
         chartRef.current = null;
