@@ -1,0 +1,9 @@
+# Ordered patch stack: each branch sits on the previous one. First = closest to upstream.
+# The last entry is local-only and is never proposed upstream.
+stack/01-small-fixes
+stack/02-trading-views
+stack/03-host
+stack/04-backup
+stack/05-ui-polish
+stack/06-display-timezone
+stack/07-local-mm-routines
