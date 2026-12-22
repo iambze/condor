@@ -1140,6 +1140,13 @@ export interface HyperliquidClosedTradesResponse {
   trades: HyperliquidClosedTrade[];
 }
 
+export interface HyperliquidCapitalFlow {
+  time: number; // ms
+  type: string;
+  /** Signed: positive is money in, negative is money out. */
+  delta: number;
+}
+
 export interface HyperliquidHistoricalOrder {
   oid: number | string;
   time: number; // ms, when the order was placed
@@ -3771,6 +3778,11 @@ export const api = {
   getHyperliquidClosedTrades: (server: string, days = 90) =>
     apiFetch<HyperliquidClosedTradesResponse>(
       `/api/v1/servers/${encodeURIComponent(server)}/hyperliquid/closed-trades?days=${days}`,
+    ),
+
+  getHyperliquidCapitalFlows: (server: string, days = 365) =>
+    apiFetch<{ address: string; flows: HyperliquidCapitalFlow[] }>(
+      `/api/v1/servers/${encodeURIComponent(server)}/hyperliquid/capital-flows?days=${days}`,
     ),
 
   getHyperliquidOrderHistory: (server: string) =>
