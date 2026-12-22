@@ -45,17 +45,23 @@ declare -A NEWTIP; FAILED=""
 for b in "${STACK[@]}"; do
   n="next/${b#stack/}"
   git checkout -q -B "$n" "$b"
-  if git rebase --onto "$prev_new" "$prev_old" "$n" >/dev/null 2>&1; then
-    echo "ok       $b  ($(git rev-list --count "$prev_new..$n") commits)"
-  else
+  git rebase --onto "$prev_new" "$prev_old" "$n" >/dev/null 2>&1 || true
+  # rerere may have resolved a replayed conflict: keep going while nothing is left unmerged
+  while [ -d "$(git rev-parse --git-path rebase-merge)" ] && [ -z "$(git diff --name-only --diff-filter=U)" ]; do
+    GIT_EDITOR=true git rebase --continue >/dev/null 2>&1 || true
+  done
+  if [ -d "$(git rev-parse --git-path rebase-merge)" ]; then
     echo "CONFLICT $b : $(git diff --name-only --diff-filter=U | tr '\n' ' ')"
     git rebase --abort; FAILED=$b; break
   fi
+  echo "ok       $b  ($(git rev-list --count "$prev_new..$n") commits)"
   prev_old=$(git rev-parse "$b"); prev_new=$(git rev-parse "$n"); NEWTIP[$b]=$prev_new
 done
 if [ -n "$FAILED" ]; then
   echo; echo "Stopped at $FAILED. Nothing was changed in stack/*, main or deploy/local."
-  echo "Fix by hand: git -C $WORK checkout next/${FAILED#stack/} && git rebase --onto <prev next/…> $FAILED^ …  (rerere remembers what you resolve)"
+  echo "Resolve it once by hand in $WORK:"
+  echo "  git checkout -B next/${FAILED#stack/} $FAILED && git rebase --onto $prev_new $prev_old next/${FAILED#stack/}"
+  echo "  (fix the files, git add, git rebase --continue). rerere records the fix; then re-run this script."
   exit 1
 fi
 
