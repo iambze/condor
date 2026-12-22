@@ -27,12 +27,16 @@ describe("attachPriceAxisWheel", () => {
     const container = document.createElement("div");
     container.getBoundingClientRect = () => ({ left: 0, top: 0, right: 500, bottom: 300, width: 500, height: 300, x: 0, y: 0, toJSON() {} });
     const setVisibleRange = vi.fn();
+    const applyOptions = vi.fn();
+    const setLogical = vi.fn();
+    const onManual = vi.fn();
     const chart = {
-      priceScale: () => ({ width: () => 60, getVisibleRange: () => ({ from: 100, to: 200 }), setVisibleRange }),
+      priceScale: () => ({ width: () => 60, getVisibleRange: () => ({ from: 100, to: 200 }), setVisibleRange, applyOptions }),
+      timeScale: () => ({ getVisibleLogicalRange: () => ({ from: 0, to: 100 }), coordinateToLogical: () => 50, setVisibleLogicalRange: setLogical }),
     };
     const series = { coordinateToPrice: () => 150 };
-    const detach = attachPriceAxisWheel(container, chart as never, series as never);
-    return { container, setVisibleRange, detach };
+    const detach = attachPriceAxisWheel(container, chart as never, series as never, onManual);
+    return { container, setVisibleRange, detach, applyOptions, setLogical, onManual };
   }
   const wheel = (x: number) => new WheelEvent("wheel", { clientX: x, clientY: 50, deltaY: 100, cancelable: true, bubbles: true });
 
@@ -47,12 +51,33 @@ describe("attachPriceAxisWheel", () => {
     expect(inner).not.toHaveBeenCalled();
   });
 
-  it("leaves the plot area to the library", () => {
-    const { container, setVisibleRange } = setup();
+  it("zooms prices over the plot but leaves the time zoom to the library", () => {
+    const { container, setVisibleRange, onManual } = setup();
+    const inner = vi.fn();
+    container.addEventListener("wheel", inner);
     const ev = wheel(200);
     container.dispatchEvent(ev);
-    expect(setVisibleRange).not.toHaveBeenCalled();
+    expect(setVisibleRange).toHaveBeenCalledOnce();
+    expect(onManual).toHaveBeenCalledWith(true);
     expect(ev.defaultPrevented).toBe(false);
+    expect(inner).toHaveBeenCalledOnce();
+  });
+
+  it("Shift + wheel zooms time only", () => {
+    const { container, setVisibleRange, setLogical } = setup();
+    const inner = vi.fn();
+    container.addEventListener("wheel", inner);
+    container.dispatchEvent(new WheelEvent("wheel", { clientX: 200, clientY: 50, deltaY: 100, shiftKey: true, cancelable: true, bubbles: true }));
+    expect(setLogical).toHaveBeenCalledOnce();
+    expect(setVisibleRange).not.toHaveBeenCalled();
+    expect(inner).not.toHaveBeenCalled();
+  });
+
+  it("double click on the plot restores autoscale", () => {
+    const { container, applyOptions, onManual } = setup();
+    container.dispatchEvent(new MouseEvent("dblclick", { clientX: 200, bubbles: true }));
+    expect(applyOptions).toHaveBeenCalledWith({ autoScale: true });
+    expect(onManual).toHaveBeenCalledWith(false);
   });
 
   it("detaches", () => {
