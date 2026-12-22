@@ -2,6 +2,8 @@ import { ArrowRight, Loader2 } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
+import { SortTh } from "@/components/ui/SortableTh";
+import { sortRows, useSort, type SortValue } from "@/lib/tableSort";
 import { feeAmount, lpStateStyle, rangeFraction, type LpPosition } from "@/components/dex/lp-position";
 import { type ConsolidatedPosition } from "@/lib/api";
 import { formatPnl, formatPriceSig, formatUsd, pnlColor } from "@/lib/formatters";
@@ -96,6 +98,22 @@ interface HoldsTableProps {
   rowTestId?: (pos: ConsolidatedPosition) => string;
 }
 
+type HoldSortKey = "default" | "pair" | "side" | "size" | "entry" | "mark" | "pnl" | "realized" | "fees" | "lev" | "source";
+const HOLD_TEXT_KEYS: readonly HoldSortKey[] = ["pair", "side", "source"];
+const HOLD_GETTERS: Partial<Record<HoldSortKey, (p: ConsolidatedPosition) => SortValue>> = {
+  // A market is its pair, then where it trades.
+  pair: (p) => `${p.trading_pair} ${p.connector_name}`,
+  side: (p) => p.position_side,
+  size: (p) => p.amount ?? 0,
+  entry: (p) => p.entry_price ?? 0,
+  mark: (p) => p.current_price ?? 0,
+  pnl: (p) => p.unrealized_pnl ?? 0,
+  realized: (p) => p.realized_pnl ?? 0,
+  fees: (p) => Math.abs(p.cum_fees ?? 0),
+  lev: (p) => p.leverage ?? 0,
+  source: (p) => sourceLabel(p),
+};
+
 /**
  * The holds table, shared by the Portfolio's Positions tab and the Trade
  * page's bottom pane so a position reads the same in both. Each page keeps
@@ -114,6 +132,9 @@ export function HoldsTable({
   rowTestId,
 }: HoldsTableProps) {
   const navigate = useNavigate();
+  // "default" has no getter: the rows keep the order the page gave them until a header is clicked.
+  const { sort, toggle } = useSort<HoldSortKey>({ key: "default", asc: false }, HOLD_TEXT_KEYS);
+  const rows = useMemo(() => sortRows(holds, sort, HOLD_GETTERS), [holds, sort]);
   const th = compact ? CTH : TH;
   const thr = compact ? `${th} text-right` : THR;
   const td = compact ? CTD : TD;
@@ -122,21 +143,21 @@ export function HoldsTable({
     <table className={`w-full ${compact ? "text-[11px]" : "text-sm"}`}>
       <thead className={compact ? "sticky top-0 z-[1] bg-[var(--color-surface)]" : undefined}>
         <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface)]">
-          <th className={th}>Pair</th>
-          <th className={th}>Side</th>
-          <th className={thr}>Size</th>
-          <th className={thr}>Entry</th>
-          <th className={thr}>Mark</th>
-          <th className={thr}>Unrl PnL</th>
-          <th className={thr}>Realized</th>
-          <th className={thr}>Fees</th>
-          <th className={thr}>Lev</th>
-          <th className={th}>Source</th>
+          <SortTh col="pair" current={sort.key} asc={sort.asc} onClick={toggle} className={th}>Pair</SortTh>
+          <SortTh col="side" current={sort.key} asc={sort.asc} onClick={toggle} className={th}>Side</SortTh>
+          <SortTh col="size" current={sort.key} asc={sort.asc} onClick={toggle} className={thr} align="right">Size</SortTh>
+          <SortTh col="entry" current={sort.key} asc={sort.asc} onClick={toggle} className={thr} align="right">Entry</SortTh>
+          <SortTh col="mark" current={sort.key} asc={sort.asc} onClick={toggle} className={thr} align="right">Mark</SortTh>
+          <SortTh col="pnl" current={sort.key} asc={sort.asc} onClick={toggle} className={thr} align="right">Unrl PnL</SortTh>
+          <SortTh col="realized" current={sort.key} asc={sort.asc} onClick={toggle} className={thr} align="right">Realized</SortTh>
+          <SortTh col="fees" current={sort.key} asc={sort.asc} onClick={toggle} className={thr} align="right">Fees</SortTh>
+          <SortTh col="lev" current={sort.key} asc={sort.asc} onClick={toggle} className={thr} align="right">Lev</SortTh>
+          <SortTh col="source" current={sort.key} asc={sort.asc} onClick={toggle} className={th}>Source</SortTh>
           <th className="w-8" />
         </tr>
       </thead>
       <tbody>
-        {holds.map((pos, i) => {
+        {rows.map((pos, i) => {
           const quote = quoteOf(pos.trading_pair);
           const side = sideStyle(pos.position_side);
           const pnl = pos.unrealized_pnl ?? 0;

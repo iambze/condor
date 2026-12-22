@@ -136,6 +136,21 @@ describe("OrderHistoryTab", () => {
     );
   });
 
+  it("sorts on a header click: number high→low first, then flipped", async () => {
+    getHistory.mockResolvedValue({
+      address: ADDRESS,
+      orders: [order({ oid: 1, size: 5 }), order({ oid: 2, size: 50 }), order({ oid: 3, size: 20 })],
+    });
+    await mount();
+    const sizes = () => [...rows()].map((r) => r.querySelectorAll("td")[4].textContent);
+    const header = container.querySelector("th[data-sort=size]") as HTMLElement;
+    await act(async () => header.click());
+    expect(sizes()).toEqual(["50", "20", "5"]);
+    expect(header.getAttribute("aria-sort")).toBe("descending");
+    await act(async () => header.click());
+    expect(sizes()).toEqual(["5", "20", "50"]);
+  });
+
   it("asks for the wallet when none is saved", async () => {
     getHistory.mockResolvedValue({ address: "", orders: [] });
     await mount();
