@@ -142,6 +142,7 @@ export function ExecutorChart({
   const snapshotTooltipRef = useRef<HTMLDivElement>(null);
   const bubblesRef = useRef<HTMLDivElement>(null);
   const chartModuleRef = useRef<typeof import("lightweight-charts") | null>(null);
+  const [manualScale, setManualScale] = useState(false);
   const axisWheelOffRef = useRef<(() => void) | null>(null);
   const chartRef = useRef<import("lightweight-charts").IChartApi | null>(null);
   const seriesRef = useRef<import("lightweight-charts").ISeriesApi<"Candlestick"> | null>(null);
@@ -265,7 +266,7 @@ export function ExecutorChart({
       });
       seriesRef.current = series;
       // The wheel on the price axis zooms prices, not time.
-      axisWheelOffRef.current = attachPriceAxisWheel(containerRef.current, chart, series);
+      axisWheelOffRef.current = attachPriceAxisWheel(containerRef.current, chart, series, setManualScale);
 
       // One cached tooltip card per chart instance, torn down with the chart.
       const tooltipView = createOverlayTooltipView();
@@ -871,6 +872,19 @@ export function ExecutorChart({
 
       {/* Chart area */}
       <div ref={wrapperRef} style={{ position: "relative", flex: fullscreen ? 1 : undefined }}>
+        {manualScale && (
+          <button
+            type="button"
+            onClick={() => {
+              chartRef.current?.priceScale("right").applyOptions({ autoScale: true });
+              setManualScale(false);
+            }}
+            title="Back to automatic price scale"
+            className="absolute bottom-9 right-20 z-10 rounded border border-border bg-background/90 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:text-foreground"
+          >
+            Auto
+          </button>
+        )}
         <div
           ref={containerRef}
           style={{ height: fullscreen ? "100%" : height, width: "100%" }}

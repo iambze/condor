@@ -239,6 +239,7 @@ export function TradeChart({
   convertValueRef.current = convertValue;
   convertPnlRef.current = convertPnl;
   const [chartReady, setChartReady] = useState(false);
+  const [manualScale, setManualScale] = useState(false);
 
   // Price line refs
   const startLineRef = useRef<import("lightweight-charts").IPriceLine | null>(null);
@@ -422,7 +423,7 @@ export function TradeChart({
       });
       seriesRef.current = series;
       // The wheel on the price axis zooms prices, not time.
-      axisWheelOffRef.current = attachPriceAxisWheel(containerRef.current, chart, series);
+      axisWheelOffRef.current = attachPriceAxisWheel(containerRef.current, chart, series, setManualScale);
       setChartReady(true);
 
       // Track the pointer's price/time for click-to-set, the measure tool and
@@ -1141,6 +1142,7 @@ export function TradeChart({
     if (!range) return false;
     applyFrameLevels(scaleLevelsRef.current);
     chart.priceScale("right").applyOptions({ autoScale: true });
+    setManualScale(false);
     chart.timeScale().setVisibleLogicalRange(range);
     const start = target.timeRange.start > 1e12 ? target.timeRange.start / 1000 : target.timeRange.start;
     pendingFrameRef.current = bars[0].timestamp > start ? target.key : null;
@@ -1329,6 +1331,19 @@ export function TradeChart({
         </div>
       )}
       <div className="relative flex-1">
+        {manualScale && (
+          <button
+            type="button"
+            onClick={() => {
+              chartRef.current?.priceScale("right").applyOptions({ autoScale: true });
+              setManualScale(false);
+            }}
+            title="Back to automatic price scale"
+            className="absolute bottom-9 right-20 z-10 rounded border border-border bg-background/90 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:text-foreground"
+          >
+            Auto
+          </button>
+        )}
         <div
           ref={containerRef}
           className="absolute inset-0"
