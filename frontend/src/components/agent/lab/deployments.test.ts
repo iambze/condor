@@ -28,7 +28,22 @@ function row(over: Partial<DeploymentRow> = {}): DeploymentRow {
 }
 
 describe("orderDeployments", () => {
-  it("reads bots, then their controllers, then standalone executors", () => {
+  it("puts live rows first, then closed ones, newest start first in each", () => {
+    const rows = [
+      row({ kind: "executor", label: "old closed", live: false, started_at: 1_000 }),
+      row({ kind: "executor", label: "live", live: true, started_at: 4_000 }),
+      row({ kind: "executor", label: "new closed", live: false, started_at: 3_000 }),
+      row({ kind: "executor", label: "older live", live: true, started_at: 2_000 }),
+    ];
+    expect(orderDeployments(rows).map((r) => r.label)).toEqual([
+      "live",
+      "older live",
+      "new closed",
+      "old closed",
+    ]);
+  });
+
+  it("breaks a start-time tie with bots before controllers before executors", () => {
     const rows = [
       row({ kind: "executor", label: "grid SOL-USDC" }),
       row({ kind: "controller", label: "c1" }),
@@ -39,14 +54,6 @@ describe("orderDeployments", () => {
       "c1",
       "grid SOL-USDC",
     ]);
-  });
-
-  it("keeps each kind in the order it happened, oldest first", () => {
-    const rows = [
-      row({ kind: "executor", label: "late", started_at: 3_000 }),
-      row({ kind: "executor", label: "early", started_at: 2_000 }),
-    ];
-    expect(orderDeployments(rows).map((r) => r.label)).toEqual(["early", "late"]);
   });
 
   it("does not mutate what it was handed", () => {
