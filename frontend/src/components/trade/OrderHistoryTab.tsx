@@ -6,6 +6,8 @@ import type { HyperliquidHistoricalOrder } from "@/lib/api";
 import { formatPriceSig } from "@/lib/formatters";
 import { orderHistoryQuery } from "@/lib/orderHistory";
 import { zonedParts } from "@/lib/time";
+import { SortTh } from "@/components/ui/SortableTh";
+import { sortRows, useSort, type SortValue } from "@/lib/tableSort";
 import { HyperliquidWalletForm } from "./HyperliquidWalletForm";
 
 const REFETCH_MS = 60_000;
@@ -43,6 +45,21 @@ function priceText(o: HyperliquidHistoricalOrder): string {
   return o.type.includes("Market") ? "Market" : formatPriceSig(o.price);
 }
 
+type SortKey = "time" | "type" | "coin" | "direction" | "size" | "filled" | "value" | "price" | "status";
+const TEXT_KEYS: readonly SortKey[] = ["type", "coin", "direction", "status"];
+const GETTERS: Record<SortKey, (o: HyperliquidHistoricalOrder) => SortValue> = {
+  time: (o) => o.time,
+  type: (o) => o.type,
+  coin: (o) => o.coin,
+  direction: (o) => o.direction,
+  size: (o) => o.size,
+  filled: (o) => o.filled_size,
+  value: (o) => o.value,
+  // A market order has no price of its own (it reads "Market"): it sinks.
+  price: (o) => (o.type.includes("Market") ? null : o.price),
+  status: (o) => o.status_label,
+};
+
 interface Props {
   server: string;
   pair: string;
@@ -59,6 +76,7 @@ interface Props {
  * pair on the wallet. Hyperliquid returns the latest 2000 orders at most.
  */
 export function OrderHistoryTab({ server, pair, connector, active, sinceMs, windowLabel }: Props) {
+  const { sort, toggle } = useSort<SortKey>({ key: "time", asc: false }, TEXT_KEYS);
   const { data, isLoading, error } = useQuery({
     ...orderHistoryQuery(server),
     enabled: !!server && active,
@@ -77,7 +95,8 @@ export function OrderHistoryTab({ server, pair, connector, active, sinceMs, wind
   }
   if (!data?.address) return <HyperliquidWalletForm server={server} purpose="Orders" />;
 
-  const orders = sinceMs === undefined ? data.orders : data.orders.filter((o) => o.time >= sinceMs);
+  const inWindow = sinceMs === undefined ? data.orders : data.orders.filter((o) => o.time >= sinceMs);
+  const orders = sortRows(inWindow, sort, GETTERS);
   if (orders.length === 0) {
     return (
       <p className="py-3 text-center text-[var(--color-text-muted)]">
@@ -95,7 +114,7 @@ export function OrderHistoryTab({ server, pair, connector, active, sinceMs, wind
         className="flex gap-4 border-b border-[var(--color-border)] px-3 py-1 text-[10px] text-[var(--color-text-muted)]"
       >
         <span>
-          {orders.length} orders · {windowLabel ? `${windowLabel} · ` : ""}latest first
+          {orders.length} orders{windowLabel ? ` · ${windowLabel}` : ""}
         </span>
         <span className="ml-auto font-mono" title="Hyperliquid wallet">
           {data.address.slice(0, 6)}…{data.address.slice(-4)}
@@ -104,18 +123,18 @@ export function OrderHistoryTab({ server, pair, connector, active, sinceMs, wind
       <table className="w-full text-[11px]">
         <thead className="sticky top-0 z-[1] bg-[var(--color-surface)]">
           <tr className="border-b border-[var(--color-border)] text-left text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
-            <th className={TH}>Time</th>
-            <th className={TH}>Type</th>
-            <th className={TH}>Coin</th>
-            <th className={TH}>Direction</th>
-            <th className={`${TH} text-right`}>Size</th>
-            <th className={`${TH} text-right`}>Filled Size</th>
-            <th className={`${TH} text-right`}>Order Value</th>
-            <th className={`${TH} text-right`}>Price</th>
+            <SortTh col="time" current={sort.key} asc={sort.asc} onClick={toggle} className={TH}>Time</SortTh>
+            <SortTh col="type" current={sort.key} asc={sort.asc} onClick={toggle} className={TH}>Type</SortTh>
+            <SortTh col="coin" current={sort.key} asc={sort.asc} onClick={toggle} className={TH}>Coin</SortTh>
+            <SortTh col="direction" current={sort.key} asc={sort.asc} onClick={toggle} className={TH}>Direction</SortTh>
+            <SortTh col="size" current={sort.key} asc={sort.asc} onClick={toggle} className={TH} align="right">Size</SortTh>
+            <SortTh col="filled" current={sort.key} asc={sort.asc} onClick={toggle} className={TH} align="right">Filled Size</SortTh>
+            <SortTh col="value" current={sort.key} asc={sort.asc} onClick={toggle} className={TH} align="right">Order Value</SortTh>
+            <SortTh col="price" current={sort.key} asc={sort.asc} onClick={toggle} className={TH} align="right">Price</SortTh>
             <th className={TH}>Reduce Only</th>
             <th className={TH}>Trigger Conditions</th>
             <th className={TH}>TP/SL</th>
-            <th className={TH}>Status</th>
+            <SortTh col="status" current={sort.key} asc={sort.asc} onClick={toggle} className={TH}>Status</SortTh>
             <th className={`${TH} text-right`}>Order ID</th>
           </tr>
         </thead>

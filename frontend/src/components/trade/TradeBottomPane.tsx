@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Square, Trash2, Wallet, Clock, ArrowUpDown, ArrowUp, ArrowDown, ArrowRight } from "lucide-react";
+import { SortTh } from "@/components/ui/SortableTh";
+import { sortRows, useSort, type SortValue } from "@/lib/tableSort";
+import { Loader2, Square, Trash2, Wallet, Clock, ArrowRight } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { api, type ExecutorInfo, type ConsolidatedPosition } from "@/lib/api";
@@ -264,34 +266,20 @@ function ExecutorTooltip({
   );
 }
 
-function SortTh<T extends string>({
-  col, current, asc, onClick, align, children,
-}: {
-  col: T; current: T; asc: boolean; onClick: (col: T) => void;
-  align?: "right"; children: React.ReactNode;
-}) {
-  const active = current === col;
-  return (
-    <th
-      className={`px-3 py-1.5 font-medium cursor-pointer select-none hover:text-[var(--color-text)] transition-colors ${align === "right" ? "text-right" : ""}`}
-      onClick={() => onClick(col)}
-    >
-      <span className="inline-flex items-center gap-0.5">
-        {align === "right" && (
-          active
-            ? (asc ? <ArrowUp className="h-2.5 w-2.5" /> : <ArrowDown className="h-2.5 w-2.5" />)
-            : <ArrowUpDown className="h-2.5 w-2.5 opacity-30" />
-        )}
-        {children}
-        {align !== "right" && (
-          active
-            ? (asc ? <ArrowUp className="h-2.5 w-2.5" /> : <ArrowDown className="h-2.5 w-2.5" />)
-            : <ArrowUpDown className="h-2.5 w-2.5 opacity-30" />
-        )}
-      </span>
-    </th>
-  );
-}
+type OrderSortKey = "pair" | "market" | "side" | "type" | "price" | "filled" | "value" | "created";
+const ORDER_TEXT_KEYS: readonly OrderSortKey[] = ["pair", "market", "side", "type"];
+type OpenOrder = { trading_pair: string; connector_name: string; trade_type: string; order_type: string; price: number; amount: number; filled_amount: number; created_at?: string | null };
+const ORDER_GETTERS: Record<OrderSortKey, (o: OpenOrder) => SortValue> = {
+  pair: (o) => o.trading_pair,
+  // A market is its connector, then its pair.
+  market: (o) => `${o.connector_name} ${o.trading_pair}`,
+  side: (o) => o.trade_type,
+  type: (o) => o.order_type,
+  price: (o) => o.price,
+  filled: (o) => o.filled_amount,
+  value: (o) => o.amount * o.price,
+  created: (o) => (o.created_at ? Date.parse(o.created_at) : null),
+};
 
 export function TradeBottomPane({
   executors,
@@ -514,6 +502,16 @@ export function TradeBottomPane({
   const onScreenPositions = useMemo(() => new Set(positions), [positions]);
   const totalPnl = [...activeExecutors, ...elsewhereExecutors].reduce((sum, e) => sum + (e.pnl || 0), 0);
   const totalVolume = [...activeExecutors, ...elsewhereExecutors].reduce((sum, e) => sum + (e.volume || 0), 0);
+
+  // Open orders: their own sort, newest first until a header is clicked.
+  const { sort: orderSort, toggle: toggleOrderSort } = useSort<OrderSortKey>(
+    { key: "created", asc: false },
+    ORDER_TEXT_KEYS,
+  );
+  const sortedOrders = useMemo(
+    () => sortRows(openOrders, orderSort, ORDER_GETTERS),
+    [openOrders, orderSort],
+  );
 
   type SortCol = "status" | "pnl" | "pnl_pct" | "volume" | "age";
   const [sortCol, setSortCol] = useState<SortCol>("age");
@@ -810,18 +808,18 @@ export function TradeBottomPane({
                 <table className="w-full text-[11px]">
                   <thead className="sticky top-0 bg-[var(--color-surface)] z-[1]">
                     <tr className="border-b border-[var(--color-border)] text-left text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
-                      <th className="px-3 py-1.5 font-medium">Pair</th>
-                      <th className="px-3 py-1.5 font-medium">Market</th>
-                      <th className="px-3 py-1.5 font-medium">Side</th>
-                      <th className="px-3 py-1.5 font-medium">Type</th>
-                      <th className="px-3 py-1.5 font-medium text-right">Price</th>
-                      <th className="px-3 py-1.5 font-medium text-right">Filled / Amount</th>
-                      <th className="px-3 py-1.5 font-medium text-right">Value</th>
-                      <th className="px-3 py-1.5 font-medium text-right">Age</th>
+                      <SortTh col="pair" current={orderSort.key} asc={orderSort.asc} onClick={toggleOrderSort}>Pair</SortTh>
+                      <SortTh col="market" current={orderSort.key} asc={orderSort.asc} onClick={toggleOrderSort}>Market</SortTh>
+                      <SortTh col="side" current={orderSort.key} asc={orderSort.asc} onClick={toggleOrderSort}>Side</SortTh>
+                      <SortTh col="type" current={orderSort.key} asc={orderSort.asc} onClick={toggleOrderSort}>Type</SortTh>
+                      <SortTh col="price" current={orderSort.key} asc={orderSort.asc} onClick={toggleOrderSort} align="right">Price</SortTh>
+                      <SortTh col="filled" current={orderSort.key} asc={orderSort.asc} onClick={toggleOrderSort} align="right">Filled / Amount</SortTh>
+                      <SortTh col="value" current={orderSort.key} asc={orderSort.asc} onClick={toggleOrderSort} align="right">Value</SortTh>
+                      <SortTh col="created" current={orderSort.key} asc={orderSort.asc} onClick={toggleOrderSort} align="right">Age</SortTh>
                     </tr>
                   </thead>
                   <tbody>
-                    {openOrders.map((o) => {
+                    {sortedOrders.map((o) => {
                       const isBuy = o.trade_type === "BUY";
                       const created = o.created_at ? Date.parse(o.created_at) / 1000 : 0;
                       const onScreen = o.trading_pair === pair && o.connector_name === connector;
