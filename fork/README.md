@@ -33,3 +33,18 @@ fork/sync-upstream.sh --apply --push  # …and push to the fork (never origin)
 Branches are stacked and share files, so a PR is cut from a stack branch: a new branch from `origin/main`, then the
 commits of the stack slice(s) needed (`git log stack/N-1..stack/N`). `stack/02-trading-views` is one block of 32 commits
 and will have to be split into successive slices at that point.
+
+## Upstream conventions (checked 2026-12-22)
+
+The hummingbot.org pages on releases and contributions describe `hummingbot/hummingbot`, not Condor:
+PRs on `development`, `(feat)` commit prefixes, an approved governance proposal (HGP, 200,000 HBOT) and 80% diff coverage.
+None of that is stated for Condor, and its actual practice is different:
+
+- Default and PR base branch is `main` (there is no `development`). Recent merged PRs all target `main`.
+- No governance proposal: PRs are merged by the maintainers directly.
+- Commits use `feat(scope): …` / `fix(scope): …`; branches use `feat/`, `fix/`, `chore/`, `ux/`.
+- No CONTRIBUTING file; the repo has issue templates and `.github/workflows/ci.yml`.
+
+Before a PR: read `ci.yml` and run the same checks locally, keep one change per PR, rebase on `origin/main`,
+and open an issue or discussion first for the large features (Host page, Backup, Trade/Portfolio) to confirm the maintainers want them.
+Re-check the contribution pages before proposing anything to `hummingbot/hummingbot` itself — that process is different.
