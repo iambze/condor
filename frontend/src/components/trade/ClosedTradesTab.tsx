@@ -4,6 +4,9 @@ import { Loader2 } from "lucide-react";
 
 import { closedTotals, closedTradesQuery } from "@/lib/closedTrades";
 import { zonedParts } from "@/lib/time";
+import { SortTh } from "@/components/ui/SortableTh";
+import { sortRows, useSort, type SortValue } from "@/lib/tableSort";
+import type { HyperliquidClosedTrade as ClosedTrade } from "@/lib/api";
 import { HyperliquidWalletForm } from "./HyperliquidWalletForm";
 import { formatPriceSig, pnlColor } from "@/lib/formatters";
 
@@ -24,6 +27,20 @@ function fmtSize(v: number): string {
   return v >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 0 }) : String(+v.toPrecision(6));
 }
 
+type SortKey = "closed" | "pair" | "side" | "size" | "entry" | "exit" | "pnl" | "fees" | "net";
+const TEXT_KEYS: readonly SortKey[] = ["pair", "side"];
+const GETTERS: Record<SortKey, (t: ClosedTrade) => SortValue> = {
+  closed: (t) => t.time,
+  pair: (t) => t.trading_pair,
+  side: (t) => t.side,
+  size: (t) => t.size,
+  entry: (t) => t.entry_price,
+  exit: (t) => t.exit_price,
+  pnl: (t) => t.closed_pnl,
+  fees: (t) => -t.fee, // as shown: a fee is a negative number
+  net: (t) => t.net_pnl,
+};
+
 interface Props {
   server: string;
   pair: string;
@@ -38,6 +55,7 @@ interface Props {
 }
 
 export function ClosedTradesTab({ server, pair, connector, active, days = 90, sinceMs, windowLabel }: Props) {
+  const { sort, toggle } = useSort<SortKey>({ key: "closed", asc: false }, TEXT_KEYS);
   const { data, isLoading, error } = useQuery({
     ...closedTradesQuery(server, days),
     enabled: !!server && active,
@@ -57,7 +75,8 @@ export function ClosedTradesTab({ server, pair, connector, active, days = 90, si
 
   if (!data?.address) return <HyperliquidWalletForm server={server} purpose="Closed trades" />;
 
-  const trades = sinceMs === undefined ? data.trades : data.trades.filter((t) => t.time >= sinceMs);
+  const inWindow = sinceMs === undefined ? data.trades : data.trades.filter((t) => t.time >= sinceMs);
+  const trades = sortRows(inWindow, sort, GETTERS);
   const windowText = windowLabel ?? `${days} days`;
   if (trades.length === 0) {
     return (
@@ -66,7 +85,7 @@ export function ClosedTradesTab({ server, pair, connector, active, days = 90, si
       </p>
     );
   }
-  const totals = closedTotals(trades);
+  const totals = closedTotals(inWindow);
 
   return (
     <div>
@@ -87,15 +106,15 @@ export function ClosedTradesTab({ server, pair, connector, active, days = 90, si
       <table className="w-full text-[11px]">
         <thead className="sticky top-0 z-[1] bg-[var(--color-surface)]">
           <tr className="border-b border-[var(--color-border)] text-left text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
-            <th className="px-3 py-1.5 font-medium">Closed</th>
-            <th className="px-3 py-1.5 font-medium">Pair</th>
-            <th className="px-3 py-1.5 font-medium">Side</th>
-            <th className="px-3 py-1.5 font-medium text-right">Size</th>
-            <th className="px-3 py-1.5 font-medium text-right">Entry</th>
-            <th className="px-3 py-1.5 font-medium text-right">Exit</th>
-            <th className="px-3 py-1.5 font-medium text-right">PnL</th>
-            <th className="px-3 py-1.5 font-medium text-right">Fees</th>
-            <th className="px-3 py-1.5 font-medium text-right">Net</th>
+            <SortTh col="closed" current={sort.key} asc={sort.asc} onClick={toggle}>Closed</SortTh>
+            <SortTh col="pair" current={sort.key} asc={sort.asc} onClick={toggle}>Pair</SortTh>
+            <SortTh col="side" current={sort.key} asc={sort.asc} onClick={toggle}>Side</SortTh>
+            <SortTh col="size" current={sort.key} asc={sort.asc} onClick={toggle} align="right">Size</SortTh>
+            <SortTh col="entry" current={sort.key} asc={sort.asc} onClick={toggle} align="right">Entry</SortTh>
+            <SortTh col="exit" current={sort.key} asc={sort.asc} onClick={toggle} align="right">Exit</SortTh>
+            <SortTh col="pnl" current={sort.key} asc={sort.asc} onClick={toggle} align="right">PnL</SortTh>
+            <SortTh col="fees" current={sort.key} asc={sort.asc} onClick={toggle} align="right">Fees</SortTh>
+            <SortTh col="net" current={sort.key} asc={sort.asc} onClick={toggle} align="right">Net</SortTh>
           </tr>
         </thead>
         <tbody>
