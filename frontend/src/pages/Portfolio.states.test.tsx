@@ -90,6 +90,7 @@ const history = (...totals: number[]) => ({
 });
 
 beforeEach(() => {
+  localStorage.clear(); // a remembered period or fold must not leak between tests
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   for (const fn of Object.values(calls)) fn.mockReset();
   calls.getPortfolio.mockResolvedValue({ total_usd: 120, connectors: [] });
@@ -486,5 +487,15 @@ describe("Portfolio Orders tab", () => {
   it("says when there are none", async () => {
     await render("/portfolio?tab=orders");
     expect(container.textContent).toContain("No open orders");
+  });
+});
+
+describe("Portfolio remembered view", () => {
+  it("falls back to the stored period when the address names none, and the address wins", async () => {
+    localStorage.setItem("condor_portfolio_view", JSON.stringify({ period: "1M" }));
+    await render("/portfolio");
+    expect(calls.getPortfolioHistory).toHaveBeenCalledWith("s1", "1M");
+    await render("/portfolio?period=1D");
+    expect(calls.getPortfolioHistory).toHaveBeenCalledWith("s1", "1D");
   });
 });

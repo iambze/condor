@@ -60,7 +60,7 @@ import type { FrameTarget } from "@/lib/chartFraming";
 import { ACTIVE_ORDERS_REFETCH_MS } from "@/lib/activeOrders";
 import { connectorCapabilities, orderBookVenues } from "@/lib/connector-capabilities";
 import { executorsQuery, priceQuery } from "@/lib/queryClient";
-import { BROWSE_HINT_KEY, TRADE_RIGHT_PANEL_KEY } from "@/lib/sessionState";
+import { BROWSE_HINT_KEY, TRADE_BOTTOM_PANE_KEY, TRADE_CHART_VIEW_KEY, TRADE_RIGHT_PANEL_KEY } from "@/lib/sessionState";
 import { draftChartProps } from "@/lib/draftChartProps";
 import type { ChartPriceMapping, ExecutorType, PickSlot } from "@/components/executor/types";
 import {
@@ -199,9 +199,52 @@ export function CreateExecutor() {
     setPanelCollapsed(collapsed);
     try { localStorage.setItem(TRADE_RIGHT_PANEL_KEY, collapsed ? "1" : "0"); } catch { /* storage off */ }
   }, []);
-  // The bottom pane opens folded on every visit: the chart gets the room, and
-  // the handle still reads the running executors, positions and balance.
-  const [bottomPaneOpen, setBottomPaneOpen] = useState(false);
+  // The bottom pane opens unfolded until the user folds it; the choice is then
+  // remembered across visits (the pane is driven from here, so it is stored here).
+  const [bottomPaneOpen, setBottomPaneOpen] = useState(() => {
+    try { return localStorage.getItem(TRADE_BOTTOM_PANE_KEY) !== "0"; } catch { return true; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(TRADE_BOTTOM_PANE_KEY, bottomPaneOpen ? "1" : "0"); } catch { /* storage off */ }
+  }, [bottomPaneOpen]);
+  // The chart's range and candle size come back as they were left. The stored
+  // view is read once; nothing is written until the state has caught up with
+  // it, so the defaults never overwrite the stored choice.
+  const [storedChartView] = useState<{ lookbackSeconds?: number; interval?: string } | null>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(TRADE_CHART_VIEW_KEY) ?? "null");
+      if (!v || typeof v !== "object") return null;
+      return {
+        lookbackSeconds: typeof v.lookbackSeconds === "number" && v.lookbackSeconds > 0 ? v.lookbackSeconds : undefined,
+        interval: typeof v.interval === "string" && INTERVALS.includes(v.interval) ? v.interval : undefined,
+      };
+    } catch {
+      return null; // corrupt or storage off: keep the defaults
+    }
+  });
+  const chartViewApplied = useRef(storedChartView === null);
+  useEffect(() => {
+    const v = storedChartView;
+    if (!v) return;
+    if (v.lookbackSeconds !== undefined) gridDispatch({ type: "SET_FIELD", field: "lookbackSeconds", value: v.lookbackSeconds });
+    if (v.interval !== undefined) gridDispatch({ type: "SET_FIELD", field: "interval", value: v.interval });
+  }, [gridDispatch, storedChartView]);
+  useEffect(() => {
+    const v = storedChartView;
+    if (v && !chartViewApplied.current) {
+      const caughtUp =
+        (v.lookbackSeconds === undefined || v.lookbackSeconds === gridState.lookbackSeconds) &&
+        (v.interval === undefined || v.interval === gridState.interval);
+      if (!caughtUp) return;
+      chartViewApplied.current = true;
+    }
+    try {
+      localStorage.setItem(
+        TRADE_CHART_VIEW_KEY,
+        JSON.stringify({ lookbackSeconds: gridState.lookbackSeconds, interval: gridState.interval }),
+      );
+    } catch { /* storage off */ }
+  }, [gridState.lookbackSeconds, gridState.interval, storedChartView]);
   // Cold start lands on the market list (FEAT-053): with no remembered market
   // there is nothing to come back to, and the alternative is a chart on a pair
   // the reset effect picked. A URL that names a pair *is* a choice, so it skips

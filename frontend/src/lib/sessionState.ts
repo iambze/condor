@@ -276,6 +276,28 @@ export const DISPLAY_TZ_KEY = "condor_display_tz";
 export const PORTFOLIO_PANE_KEY = "condor_portfolio_pane";
 
 /**
+ * Whether the Portfolio's "Top Holdings" card is unfolded (pages/Portfolio).
+ *
+ * KEPT: a disclosure of this device; the holdings themselves are re-fetched.
+ */
+export const TOP_HOLDINGS_KEY = "condor_top_holdings";
+
+/**
+ * How the Portfolio evolution chart is set: period, metric, stacked
+ * (pages/Portfolio). An address (`?period=`) still wins over it.
+ *
+ * KEPT: a rendering choice; it names no balance or position.
+ */
+export const PORTFOLIO_VIEW_KEY = "condor_portfolio_view";
+
+/**
+ * The `/trade` chart's range and candle size (pages/CreateExecutor).
+ *
+ * KEPT: how this screen is framed, not what was traded.
+ */
+export const TRADE_CHART_VIEW_KEY = "condor_trade_chart_view";
+
+/**
  * Whether `/trade`'s right column (order form + depth) is folded away
  * (pages/CreateExecutor).
  *

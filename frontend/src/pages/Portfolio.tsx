@@ -22,7 +22,7 @@ import { PositionsTab } from "@/components/portfolio/PositionsTab";
 import { ClosedTradesTab } from "@/components/trade/ClosedTradesTab";
 import { OrderHistoryTab } from "@/components/trade/OrderHistoryTab";
 import { PaneTabBar, PaneToggleBar } from "@/components/trade/PaneChrome";
-import { PORTFOLIO_PANE_KEY } from "@/lib/sessionState";
+import { PORTFOLIO_PANE_KEY, PORTFOLIO_VIEW_KEY, TOP_HOLDINGS_KEY } from "@/lib/sessionState";
 import { useLpPositions } from "@/hooks/useLpPositions";
 import { useRates } from "@/hooks/useRates";
 import { useServer } from "@/hooks/useServer";
@@ -104,6 +104,29 @@ function periodPhrase(p: string): string {
 function isTimePeriod(p: string | null): p is TimePeriod {
   return !!p && (TIME_PERIODS as readonly string[]).includes(p);
 }
+type StoredView = { period?: TimePeriod; metric?: ChartMetric; stacked?: boolean };
+
+/** What the chart was last set to on this device (period, metric, stacked). */
+function readStoredView(): StoredView {
+  try {
+    const v = JSON.parse(localStorage.getItem(PORTFOLIO_VIEW_KEY) ?? "null");
+    if (!v || typeof v !== "object") return {};
+    return {
+      period: isTimePeriod(v.period) ? v.period : undefined,
+      metric: v.metric === "value" || v.metric === "pnl" || v.metric === "realized" ? v.metric : undefined,
+      stacked: typeof v.stacked === "boolean" ? v.stacked : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredView(patch: StoredView) {
+  try {
+    localStorage.setItem(PORTFOLIO_VIEW_KEY, JSON.stringify({ ...readStoredView(), ...patch }));
+  } catch { /* storage off */ }
+}
+
 /** Windows short enough that the chart's axis reads in hours. */
 const INTRADAY_PERIODS: readonly string[] = ["12H", "1D"];
 
@@ -351,19 +374,39 @@ function TokenBarChart({
   tokens,
   title,
   totalPortfolioValue,
+  convertFromUsd,
+  currencySymbol,
 }: {
   tokens: { token: string; usd_value: number; connector: string }[];
   title: string;
   totalPortfolioValue: number;
+  convertFromUsd: (val: number) => number;
+  currencySymbol: string;
 }) {
+  // Folded or not is remembered across visits, like the tabbed pane below.
+  const [open, setOpen] = useState(() => {
+    try { return localStorage.getItem(TOP_HOLDINGS_KEY) !== "0"; } catch { return true; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(TOP_HOLDINGS_KEY, open ? "1" : "0"); } catch { /* ok */ }
+  }, [open]);
   if (tokens.length === 0) return null;
+  const Chevron = open ? ChevronDown : ChevronRight;
   const maxVal = tokens[0]?.usd_value ?? 0;
   const chartColors = getChartColors();
 
   return (
     <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4 h-full flex flex-col">
-      <h3 className="text-sm font-medium text-[var(--color-text-muted)] mb-3">{title}</h3>
-      <div className="flex flex-col gap-2.5 flex-1 justify-center">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className={`flex items-center gap-1 text-left text-sm font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)] ${open ? "mb-3" : ""}`}
+      >
+        <Chevron className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        {title}
+      </button>
+      {open && <div className="flex flex-col gap-2.5 flex-1 justify-center">
         {tokens.map((t, i) => {
           const barPct = maxVal > 0 ? (t.usd_value / maxVal) * 100 : 0;
           const allocPct = totalPortfolioValue > 0 ? (t.usd_value / totalPortfolioValue) * 100 : 0;
@@ -387,13 +430,16 @@ function TokenBarChart({
                   }}
                 />
               </div>
-              <span className="text-xs tabular-nums text-[var(--color-text-muted)] shrink-0 text-right">
-                {allocPct.toFixed(1)}%
+              <span
+                title={`${allocPct.toFixed(1)}% of the portfolio`}
+                className="text-xs tabular-nums text-[var(--color-text-muted)] shrink-0 text-right"
+              >
+                {formatCurrency(convertFromUsd(t.usd_value), currencySymbol)}
               </span>
             </div>
           );
         })}
-      </div>
+      </div>}
     </div>
   );
 }
@@ -656,11 +702,22 @@ function PortfolioEvolution({
 }) {
   // What the reader asked for. What is *drawn* stacked is `stacked`, below:
   // the breakdown is its own request, and until it lands the total is drawn.
-  const [wantStacked, setStacked] = useState(false);
+  const [wantStacked, setStackedState] = useState(() => readStoredView().stacked ?? false);
+  const setStacked = (next: boolean | ((p: boolean) => boolean)) => {
+    setStackedState((prev) => {
+      const v = typeof next === "function" ? next(prev) : next;
+      writeStoredView({ stacked: v });
+      return v;
+    });
+  };
   // What the line measures. Value is the account's worth; PNL is the change
   // since the window opened, deposits and withdrawals left out; Realized is
   // the running total of the trades closed inside the window.
-  const [metric, setMetric] = useState<ChartMetric>("value");
+  const [metric, setMetricState] = useState<ChartMetric>(() => readStoredView().metric ?? "value");
+  const setMetric = (next: ChartMetric) => {
+    setMetricState(next);
+    writeStoredView({ metric: next });
+  };
   const [hover, setHover] = useState<{ x: number; point: PortfolioHistoryPoint } | null>(null);
   const queryClient = useQueryClient();
 
@@ -1164,7 +1221,9 @@ export function Portfolio() {
   const rawTab = searchParams.get("tab");
   const tab: PortfolioTab = rawTab && PORTFOLIO_TABS.includes(rawTab) ? (rawTab as PortfolioTab) : "assets";
   const rawPeriod = searchParams.get("period");
-  const period: TimePeriod = isTimePeriod(rawPeriod) ? rawPeriod : DEFAULT_PERIOD;
+  // No address names a period: fall back to the one picked last on this device.
+  const [storedPeriod, setStoredPeriod] = useState<TimePeriod | undefined>(() => readStoredView().period);
+  const period: TimePeriod = isTimePeriod(rawPeriod) ? rawPeriod : (storedPeriod ?? DEFAULT_PERIOD);
   const setParam = (key: string, value: string | null) =>
     setSearchParams(
       (prev) => {
@@ -1185,8 +1244,14 @@ export function Portfolio() {
   // Session-local: the table opens on the biggest holdings first.
   const [balanceSort, setBalanceSort] = useState<BalanceSort>(DEFAULT_BALANCE_SORT);
   const setTab = (next: PortfolioTab) => setParam("tab", next === "assets" ? null : next);
-  const setPeriod = (next: string) =>
-    setParam("period", next === DEFAULT_PERIOD || !isTimePeriod(next) ? null : next);
+  const setPeriod = (next: string) => {
+    if (!isTimePeriod(next)) return;
+    // The default is no longer "no param": a stored non-default period would
+    // otherwise win over the address, so the pick is always written to both.
+    setStoredPeriod(next);
+    writeStoredView({ period: next });
+    setParam("period", next === DEFAULT_PERIOD ? null : next);
+  };
 
   const { data, isLoading, error, isPlaceholderData } = useQuery({
     queryKey: ["portfolio", server],
@@ -1475,7 +1540,7 @@ export function Portfolio() {
         </div>
         {connectors.length > 0 && topTokens.length > 0 && (
           <div className="lg:flex-1 min-w-0 lg:min-w-[240px]">
-            <TokenBarChart tokens={topTokens} title="Top Holdings" totalPortfolioValue={totalUsd} />
+            <TokenBarChart tokens={topTokens} title="Top Holdings" totalPortfolioValue={totalUsd} convertFromUsd={convertFromUsd} currencySymbol={currencySymbol} />
           </div>
         )}
       </div>
