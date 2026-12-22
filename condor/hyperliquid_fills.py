@@ -198,6 +198,50 @@ async def fetch_closed_trades(address: str, days: int = 90) -> list[dict]:
     return closed_trades(await fetch_fills(address, start))
 
 
+# ── Capital flows ──
+
+
+def capital_flows(updates: list[dict], address: str) -> list[dict]:
+    """External money in and out of the account, oldest first.
+
+    ``userNonFundingLedgerUpdates`` also carries internal moves (spot/perp
+    class transfers) and the account's own funding and liquidations; only
+    deposits, withdrawals and USDC sent to or from another wallet change what
+    the account is *worth* without being a trade result, so only those are
+    kept. ``delta`` is signed: positive in, negative out.
+    """
+    me = address.lower()
+    rows: list[dict] = []
+    for u in updates:
+        d = u.get("delta") or {}
+        kind = d.get("type")
+        delta = 0.0
+        if kind == "deposit":
+            delta = _num(d.get("usdc"))
+        elif kind == "withdraw":
+            delta = -(_num(d.get("usdc")) + _num(d.get("fee")))
+        elif kind in ("send", "spotTransfer") and str(d.get("token", "USDC")).upper() == "USDC":
+            amount = _num(d.get("amount") or d.get("usdc") or d.get("usdcValue"))
+            if str(d.get("destination", "")).lower() == me and str(d.get("user", "")).lower() != me:
+                delta = amount
+            elif str(d.get("user", "")).lower() == me and str(d.get("destination", "")).lower() != me:
+                delta = -(amount + _num(d.get("fee")))
+        if delta:
+            rows.append({"time": int(u.get("time", 0)), "type": kind, "delta": delta})
+    rows.sort(key=lambda r: r["time"])
+    return rows
+
+
+async def fetch_capital_flows(address: str, days: int = 365) -> list[dict]:
+    start = int(time.time() * 1000) - max(1, days) * DAY_MS
+    payload = {"type": "userNonFundingLedgerUpdates", "user": address, "startTime": start}
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
+        async with session.post(INFO_URL, json=payload) as resp:
+            resp.raise_for_status()
+            data = await resp.json(content_type=None)
+    return capital_flows(data if isinstance(data, list) else [], address)
+
+
 # ── Order history ──
 
 _STATUS_LABELS = {
