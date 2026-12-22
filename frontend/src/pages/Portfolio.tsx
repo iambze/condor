@@ -37,7 +37,7 @@ import {
   type PortfolioHistoryPoint,
   type PortfolioHistoryResponse,
 } from "@/lib/api";
-import { formatCurrency, formatCurrencyPnl, formatCurrencyVolume, isExecutorActive } from "@/lib/formatters";
+import { pnlColor, formatCurrency, formatCurrencyPnl, formatCurrencyVolume, isExecutorActive } from "@/lib/formatters";
 import { ACTIVE_ORDERS_REFETCH_MS } from "@/lib/activeOrders";
 import { closedTotals, closedTradesQuery } from "@/lib/closedTrades";
 import { agentsQuery, EXECUTORS_REFETCH_MS, executorsQuery } from "@/lib/queryClient";
@@ -593,6 +593,13 @@ function ConnectorRow({
 
 // ── Portfolio Evolution Chart ──
 
+type ChartMetric = "value" | "pnl" | "realized";
+const CHART_METRICS: { key: ChartMetric; label: string; title: string }[] = [
+  { key: "value", label: "Account Value", title: "Total value of the account" },
+  { key: "pnl", label: "PNL", title: "Change since the start of the period, deposits and withdrawals left out" },
+  { key: "realized", label: "Realized PNL", title: "Running net PNL of the trades closed in the period, fees included" },
+];
+
 function formatAxisTime(ts: number, range: string) {
   const d = new Date(ts * 1000);
   if (INTRADAY_PERIODS.includes(range))
@@ -650,6 +657,10 @@ function PortfolioEvolution({
   // What the reader asked for. What is *drawn* stacked is `stacked`, below:
   // the breakdown is its own request, and until it lands the total is drawn.
   const [wantStacked, setStacked] = useState(false);
+  // What the line measures. Value is the account's worth; PNL is the change
+  // since the window opened, deposits and withdrawals left out; Realized is
+  // the running total of the trades closed inside the window.
+  const [metric, setMetric] = useState<ChartMetric>("value");
   const [hover, setHover] = useState<{ x: number; point: PortfolioHistoryPoint } | null>(null);
   const queryClient = useQueryClient();
 
@@ -681,7 +692,7 @@ function PortfolioEvolution({
   } = useQuery({
     queryKey: ["portfolio-history-breakdown", server, range],
     queryFn: () => api.getPortfolioHistory(server, range, true),
-    enabled: !!server && wantStacked,
+    enabled: !!server && wantStacked && metric === "value",
     refetchInterval: 60000,
     placeholderData: (prev, prevQuery) =>
       prevQuery && prevQuery.queryKey[1] === server && prevQuery.queryKey[2] === range ? prev : undefined,
@@ -695,23 +706,67 @@ function PortfolioEvolution({
   // Stacked only once there is a breakdown to stack. Before that the stacked
   // branch had no token series and the line branch was switched off, so the
   // box was simply blank — while loading, and for good if the request failed.
-  const stacked = wantStacked && !!breakdownData;
+  const stacked = wantStacked && metric === "value" && !!breakdownData;
+
+  // The two PNL views are read off the same window as the line, so they follow
+  // the period selector: same first point, same last point.
+  const closedQ = useQuery({
+    ...closedTradesQuery(server, CLOSED_TRADES_DAYS),
+    enabled: !!server && metric === "realized",
+    refetchInterval: 60_000,
+  });
+  const flowsQ = useQuery({
+    queryKey: ["hl-capital-flows", server],
+    queryFn: () => api.getHyperliquidCapitalFlows(server, 365),
+    enabled: !!server && metric === "pnl",
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  });
+  const metricQ = metric === "realized" ? closedQ : metric === "pnl" ? flowsQ : null;
+  const metricPending = !!metricQ && metricQ.data === undefined && !metricQ.isError;
+  const metricFailed = !!metricQ && metricQ.data === undefined && metricQ.isError;
+  const walletMissing = !!metricQ && metricQ.data !== undefined && !metricQ.data.address;
 
   const activeData: PortfolioHistoryResponse | undefined = stacked && breakdownData ? breakdownData : data;
   const rawPoints = activeData?.points ?? [];
   const topTokens = activeData?.top_tokens ?? [];
 
   // Convert all values from USDT to display currency
-  const points = useMemo(() =>
-    rawPoints.map(p => ({
-      ...p,
-      total_usd: convertFromUsd(p.total_usd),
-      tokens: p.tokens ? Object.fromEntries(
-        Object.entries(p.tokens).map(([k, v]) => [k, convertFromUsd(v)])
-      ) : undefined,
-    })),
-    [rawPoints, convertFromUsd]
-  );
+  const points = useMemo(() => {
+    const t0 = rawPoints.length > 0 ? rawPoints[0].timestamp : 0;
+    const base = rawPoints.length > 0 ? rawPoints[0].total_usd : 0;
+    // Money moved after the first point and up to each point's time, in seconds.
+    const flows = (flowsQ.data?.flows ?? []).map((f) => ({ t: f.time / 1000, v: f.delta })).filter((f) => f.t > t0)
+      .sort((a, b) => a.t - b.t);
+    const trades = (closedQ.data?.trades ?? [])
+      .map((t) => ({ t: t.time / 1000, v: t.net_pnl }))
+      .filter((t) => t.t > t0)
+      .sort((a, b) => a.t - b.t);
+    const cumUpTo = (rows: { t: number; v: number }[], ts: number) => {
+      let sum = 0;
+      for (const r of rows) {
+        if (r.t > ts) break;
+        sum += r.v;
+      }
+      return sum;
+    };
+    return rawPoints.map((p) => {
+      const usd =
+        metric === "pnl"
+          ? p.total_usd - base - cumUpTo(flows, p.timestamp)
+          : metric === "realized"
+            ? cumUpTo(trades, p.timestamp)
+            : p.total_usd;
+      return {
+        ...p,
+        total_usd: convertFromUsd(usd),
+        tokens: p.tokens
+          ? Object.fromEntries(Object.entries(p.tokens).map(([k, v]) => [k, convertFromUsd(v)]))
+          : undefined,
+      };
+    });
+  }, [rawPoints, convertFromUsd, metric, flowsQ.data, closedQ.data]);
+  const signed = metric !== "value";
 
   const W = 800;
   const H = 250;
@@ -726,8 +781,16 @@ function PortfolioEvolution({
     const minTs = points.length > 0 ? points[0].timestamp : 0;
     const maxTs = points.length > 0 ? points[points.length - 1].timestamp : 1;
     const values = points.map((p) => p.total_usd);
-    const minVal = stacked ? 0 : (values.length > 0 ? Math.min(...values) * 0.98 : 0);
-    const maxVal = values.length > 0 ? Math.max(...values) * 1.02 : 1;
+    let minVal = stacked ? 0 : (values.length > 0 ? Math.min(...values) * 0.98 : 0);
+    let maxVal = values.length > 0 ? Math.max(...values) * 1.02 : 1;
+    if (signed) {
+      // A PNL line is read against zero: keep it in frame, with a margin.
+      const lo = Math.min(0, ...values);
+      const hi = Math.max(0, ...values);
+      const pad = (hi - lo) * 0.08 || 1;
+      minVal = lo - pad;
+      maxVal = hi + pad;
+    }
     const valRange = maxVal - minVal || 1;
     const tsRange = maxTs - minTs || 1;
 
@@ -787,7 +850,10 @@ function PortfolioEvolution({
 
     return { minTs, tsRange, toX, toY, stackedAreaPaths, linePath, areaPath, yTicks, xTicks };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [points, stacked, topTokens]);
+  }, [points, stacked, topTokens, signed]);
+  const lastValue = points.length > 0 ? points[points.length - 1].total_usd : 0;
+  const lineColor = signed ? (lastValue >= 0 ? "var(--color-green)" : "var(--color-red)") : "var(--color-accent)";
+  const fmtVal = (v: number) => (signed ? formatCurrencyPnl(v, currencySymbol) : formatCurrency(v, currencySymbol));
 
   const chartColors = getChartColors();
   const stackedAreas = stackedAreaPaths.map((area, ti) => ({ ...area, color: chartColors[ti % chartColors.length] }));
@@ -824,9 +890,25 @@ function PortfolioEvolution({
   return (
     <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4 h-full">
       <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-medium text-[var(--color-text-muted)]">Portfolio Evolution</h3>
+        <div className="flex items-center gap-3 min-w-0">
+          <h3 className="text-sm font-medium text-[var(--color-text-muted)] hidden sm:block">Portfolio Evolution</h3>
+          <div className="flex gap-0.5 rounded border border-[var(--color-border)] p-0.5" role="tablist">
+            {CHART_METRICS.map((m) => (
+              <button
+                key={m.key}
+                role="tab"
+                aria-selected={metric === m.key}
+                onClick={() => { setMetric(m.key); setHover(null); }}
+                title={m.title}
+                className={`px-2 py-0.5 rounded text-xs transition-colors whitespace-nowrap ${metric === m.key ? "bg-[var(--color-accent)] text-white" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="flex items-center gap-2">
-        <div className="flex gap-0.5 rounded border border-[var(--color-border)] p-0.5">
+        <div className={`flex gap-0.5 rounded border border-[var(--color-border)] p-0.5 ${metric !== "value" ? "opacity-40" : ""}`}>
           <button
             onClick={() => setStacked(false)}
             className={`p-1 rounded transition-colors ${!wantStacked ? "bg-[var(--color-accent)] text-white" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}
@@ -835,7 +917,7 @@ function PortfolioEvolution({
             <BarChart3 className="h-3.5 w-3.5" />
           </button>
           <button
-            onClick={() => setStacked(true)}
+            onClick={() => { setMetric("value"); setStacked(true); }}
             className={`p-1 rounded transition-colors ${wantStacked ? "bg-[var(--color-accent)] text-white" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}
             title="Stacked area chart"
           >
@@ -855,6 +937,17 @@ function PortfolioEvolution({
         <div className="flex items-center justify-center h-[250px] text-[var(--color-text-muted)] text-sm">
           Loading...
         </div>
+      ) : metricPending ? (
+        <div className="flex items-center justify-center h-[250px] text-[var(--color-text-muted)] text-sm">
+          Loading...
+        </div>
+      ) : metricFailed ? (
+        <ChartState
+          kind="error"
+          message={metric === "realized" ? "Could not load closed trades" : "Could not load deposits and withdrawals"}
+          onRetry={() => void metricQ?.refetch()}
+          height={250}
+        />
       ) : isError && points.length === 0 ? (
         // A failed request is not an account with no history (FP-10).
         <ChartState
@@ -869,7 +962,14 @@ function PortfolioEvolution({
         </div>
       ) : (
         <>
-          {wantStacked && !stacked && (
+          {walletMissing && (
+            <p className="mb-1 text-[11px] text-[var(--color-text-muted)]">
+              {metric === "pnl"
+                ? "No Hyperliquid wallet set — deposits and withdrawals are counted as gains. Set it in Closed trades."
+                : "No Hyperliquid wallet set — set it in Closed trades to see realized PNL."}
+            </p>
+          )}
+          {wantStacked && metric === "value" && !stacked && (
             <p data-breakdown-pending className="mb-1 text-[11px] text-[var(--color-text-muted)]">
               {breakdownFailed ? (
                 <>
@@ -919,7 +1019,7 @@ function PortfolioEvolution({
                   fill="var(--color-text-muted)"
                   fontSize="10"
                 >
-                  {formatCurrency(val, currencySymbol)}
+                  {fmtVal(val)}
                 </text>
               </g>
             ))}
@@ -949,9 +1049,13 @@ function PortfolioEvolution({
             ) : (
               <>
                 {/* Area fill */}
-                <path d={areaPath} fill="url(#areaGrad)" />
+                {!signed && <path d={areaPath} fill="url(#areaGrad)" />}
+                {/* Zero line of a PNL view */}
+                {signed && (
+                  <line x1={PAD.left} x2={W - PAD.right} y1={toY(0)} y2={toY(0)} stroke="var(--color-text-muted)" strokeWidth="1" opacity="0.6" />
+                )}
                 {/* Line */}
-                <path d={linePath} fill="none" stroke="var(--color-accent)" strokeWidth="2" />
+                <path d={linePath} fill="none" stroke={lineColor} strokeWidth="2" />
               </>
             )}
             </g>
@@ -973,7 +1077,7 @@ function PortfolioEvolution({
                     cx={hover.x}
                     cy={toY(hover.point.total_usd)}
                     r="4"
-                    fill="var(--color-accent)"
+                    fill={lineColor}
                     stroke="var(--color-surface)"
                     strokeWidth="2"
                   />
@@ -1005,8 +1109,8 @@ function PortfolioEvolution({
                       ))}
                     </>
                   ) : (
-                    <text x="8" y="32" fill="var(--color-text)" fontSize="12" fontWeight="bold">
-                      {formatCurrency(hover.point.total_usd, currencySymbol)}
+                    <text x="8" y="32" fill={signed ? pnlColor(hover.point.total_usd) : "var(--color-text)"} fontSize="12" fontWeight="bold">
+                      {fmtVal(hover.point.total_usd)}
                     </text>
                   )}
                 </g>

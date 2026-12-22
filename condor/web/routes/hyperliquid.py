@@ -67,6 +67,29 @@ async def get_closed_trades(
     return {"address": address, "trades": trades}
 
 
+@router.get("/servers/{name}/hyperliquid/capital-flows")
+async def get_capital_flows(
+    name: str,
+    days: int = Query(365, ge=1, le=365),
+    user: WebUser = Depends(require_server_access),
+):
+    """Deposits and withdrawals, so the chart's PNL can leave them out."""
+    address = hyperliquid_fills.get_wallet(name)
+    if not address:
+        return {"address": "", "flows": []}
+    key = (name, f"flows{days}")
+    hit = _cache.get(key)
+    if hit and time.monotonic() - hit[0] < _CACHE_TTL:
+        return {"address": address, "flows": hit[1]}
+    try:
+        flows = await hyperliquid_fills.fetch_capital_flows(address, days)
+    except Exception as e:  # noqa: BLE001 - upstream is a public HTTP API
+        logger.warning("Hyperliquid capital flows fetch failed for %s: %s", name, e)
+        raise upstream_error("Failed to fetch capital flows from Hyperliquid", e)
+    _cache[key] = (time.monotonic(), flows)
+    return {"address": address, "flows": flows}
+
+
 @router.get("/servers/{name}/hyperliquid/order-history")
 async def get_order_history(name: str, user: WebUser = Depends(require_server_access)):
     address = hyperliquid_fills.get_wallet(name)
