@@ -7,6 +7,7 @@ import { api, type CandleData, type ConsolidatedPosition } from "@/lib/api";
 import { candleChannelKey, candleStore } from "@/lib/candle-store";
 import type { ChartLineSlot, ExtraLine, PickSlot } from "@/components/executor/types";
 import { createOverlayTooltipView, getExecutorColor, type ExecutorOverlay } from "@/lib/executor-overlays";
+import { attachPriceAxisWheel } from "@/lib/priceAxisWheel";
 import { getThemeColors, pnlHexColor, withAlpha } from "@/lib/theme-colors";
 import { roundToPricePrecision } from "@/lib/formatters";
 import { keptLookbackSeconds } from "@/lib/gridExecutor";
@@ -185,6 +186,7 @@ export function TradeChart({
   const containerRef = useRef<HTMLDivElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const chartModuleRef = useRef<typeof import("lightweight-charts") | null>(null);
+  const axisWheelOffRef = useRef<(() => void) | null>(null);
   const chartRef = useRef<import("lightweight-charts").IChartApi | null>(null);
   const seriesRef = useRef<import("lightweight-charts").ISeriesApi<"Candlestick"> | null>(null);
   // Price levels the autoscale fits: the selection's and every running
@@ -419,6 +421,8 @@ export function TradeChart({
         }),
       });
       seriesRef.current = series;
+      // The wheel on the price axis zooms prices, not time.
+      axisWheelOffRef.current = attachPriceAxisWheel(containerRef.current, chart, series);
       setChartReady(true);
 
       // Track the pointer's price/time for click-to-set, the measure tool and
@@ -586,6 +590,8 @@ export function TradeChart({
     return () => {
       cancelled = true;
       setChartReady(false);
+      axisWheelOffRef.current?.();
+      axisWheelOffRef.current = null;
       if (chartRef.current) {
         chartRef.current.remove();
         chartRef.current = null;
