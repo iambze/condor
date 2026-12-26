@@ -1,9 +1,10 @@
 [Unit]
-Description=Daily Condor host maintenance window (04:00 UTC)
+Description=Condor host maintenance: every 30 min, reboots as soon as idle
 
 [Timer]
-OnCalendar=*-*-* 04:00:00 UTC
-# A window missed while the machine was off is simply skipped.
+OnCalendar=*-*-* *:00,30:00 UTC
+# apt installs at 03:00 UTC (apt-timers drop-ins), so the first check after it
+# is 03:30. A check missed while the machine was off is simply skipped.
 Persistent=false
 
 [Install]
