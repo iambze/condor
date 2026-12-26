@@ -62,7 +62,7 @@ _DOCKER_TTL = 10.0
 _APT_TTL = 600.0
 _SYSTEMD_TTL = 60.0
 _CMD_TIMEOUT = 10.0
-# Written by deploy/host-maintenance (root, 04:00 UTC timer); read-only here.
+# Written by deploy/host-maintenance (root, 30-min timer); read-only here.
 MAINTENANCE_STATE = Path("/var/lib/condor-host/maintenance.json")
 MAINTENANCE_DEFER_WARN_DAYS = 3
 
@@ -609,7 +609,7 @@ def _alerts(snap: dict) -> list[dict]:
             add(
                 "warning",
                 "reboot_deferred",
-                f"Maintenance reboot deferred for {days:.0f} days (trading never idle at 04:00 UTC)",
+                f"Maintenance reboot deferred for {days:.0f} days (trading never idle at any check)",
             )
     missing = (maint.get("last_post_boot") or {}).get("loops_missing") or []
     if missing and (maint.get("last_post_boot") or {}).get("ts", 0) > snap["host"].get(
