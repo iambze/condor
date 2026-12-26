@@ -4,7 +4,7 @@
 Installed as root to /usr/local/sbin/condor-host-maintenance by install.sh and
 driven by two systemd units:
 
-* ``check``     — condor-host-maintenance.timer, daily at 04:00 UTC. Reboots only
+* ``check``     — condor-host-maintenance.timer, every 30 min. Reboots only
   when Ubuntu asks for it (/var/run/reboot-required) AND nothing is trading:
   no running executor and no open exchange position. A hummingbot-api restart
   reaps running executors and leaves their positions without SL/TP, so if the
@@ -47,7 +47,7 @@ MANUAL_PACKAGES = (
 DEFER_REMIND_DAYS = 3
 HISTORY_KEEP = 30
 POLICY = {
-    "reboot_window": "04:00 UTC",
+    "reboot_window": "every 30 min (apt installs at 03:00 UTC)",
     "auto_sources": ["Ubuntu (security + updates)", "Tailscale"],
     "manual_sources": ["Docker"],
     "reboot_guard": "no running executor and no open position",
@@ -213,8 +213,13 @@ def recent_upgrades(limit: int = 8) -> list[dict]:
 
 def _record(state: dict, decision: str, reason: str, **extra) -> dict:
     entry = {"ts": time.time(), "decision": decision, "reason": reason, **extra}
+    prev = state.get("history", [])
     state["last_check"] = entry
-    state["history"] = ([entry] + state.get("history", []))[:HISTORY_KEEP]
+    # The timer fires every 30 min: only log a decision when it changes, so the
+    # history keeps meaningful events instead of 48 identical lines a day.
+    if prev and prev[0].get("decision") == decision and prev[0].get("reason") == reason:
+        return entry
+    state["history"] = ([entry] + prev)[:HISTORY_KEEP]
     return entry
 
 
@@ -305,7 +310,7 @@ def _defer_notice(state: dict, entry: dict, dry_run: bool) -> None:
     since = f" (reporté depuis {days} j)" if days else ""
     notify(
         f"⏸ Redémarrage de l'hôte reporté{since} : {entry['reason']}.\n"
-        "Nouvel essai demain à 04:00 UTC. Pour le faire à la main : "
+        "Nouvel essai toutes les 30 min, dès que plus rien n'est ouvert. Pour le faire à la main : "
         "`sudo systemctl reboot` quand rien n'est ouvert."
     )
     state["defer_notified_at"] = now
