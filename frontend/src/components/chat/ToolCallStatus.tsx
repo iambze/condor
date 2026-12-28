@@ -6,9 +6,11 @@ import {
   Loader2,
   X,
 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { RunStep, ToolCall } from "@/hooks/useChatSocket";
 import { useLiveDisclosure } from "@/hooks/useLiveDisclosure";
 import { formatToolName, toolCallState } from "@/lib/formatters";
+import { currentActivity } from "@/lib/toolActivity";
 
 /** The one tool-call status icon. Shared so the completed/failed/pending
  *  mapping is not re-derived per call site; `size` tunes the glyph only. */
@@ -133,21 +135,31 @@ export function RunStrip({
   // Computed above the empty early return so the hook below always runs;
   // `every` on an empty list is `true`, which reads correctly as "not running".
   const allDone = toolCalls.every((tc) => toolCallState(tc.status) !== "pending");
-  // Open for as long as the turn is being written, not only while a call is
-  // in flight. The calls worth watching are the ones that *return instantly*
-  // and keep working elsewhere — `delegate` hands back a task id, a routine is
-  // created and then runs — and gating on a pending status collapsed the list
-  // the moment those returned, which is the moment their name is the only
-  // thing telling the user what was set in motion.
-  //
-  // `live` alone still keeps history closed: a prompt abandoned mid-tool
-  // persists its non-terminal status, so a replayed transcript can contain a
-  // call that looks pending forever, and that bubble is not streaming.
-  const { expanded, toggle } = useLiveDisclosure(live);
+  // Closed while the turn streams: a list of commands scrolling past is noise,
+  // so a live strip is one line — an animated activity label — and the run
+  // opens only when the user asks. `useLiveDisclosure(false)` keeps the click
+  // latch (a choice made mid-stream holds) without the auto-open.
+  const { expanded, toggle } = useLiveDisclosure(false);
+
+  // How long the live run took, measured only when this strip watched it
+  // happen; a replayed transcript has no duration and shows none.
+  const startedAt = useRef<number | null>(live ? Date.now() : null);
+  const [seconds, setSeconds] = useState<number | null>(null);
+  const running = thinking || !allDone;
+  useEffect(() => {
+    if (!live || startedAt.current === null) return;
+    const tick = () =>
+      setSeconds(Math.floor((Date.now() - startedAt.current!) / 1000));
+    tick();
+    if (!running) return;
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [live, running]);
 
   if (!thought && toolCalls.length === 0) return null;
 
-  const running = thinking || !allDone;
+  const activity = currentActivity(toolCalls, thinking);
+  const showLive = live && running;
 
   return (
     <div className="mb-1.5">
@@ -161,14 +173,36 @@ export function RunStrip({
         ) : (
           <ChevronRight className="h-3 w-3 shrink-0" />
         )}
-        {running && <Loader2 className="h-3 w-3 shrink-0 animate-spin" />}
-        {thought && <span>{thinking ? "Thinking..." : "Thought"}</span>}
-        {thought && toolCalls.length > 0 && <span aria-hidden="true">·</span>}
-        {toolCalls.length > 0 && (
-          <span>
-            {allDone ? "Used " : "Running "}
-            {toolCalls.length} tool{toolCalls.length > 1 ? "s" : ""}
-          </span>
+        {showLive ? (
+          <>
+            <span key={activity} className="run-label" role="status">
+              {activity}
+            </span>
+            <span className="run-dots" aria-hidden="true">
+              <span>.</span>
+              <span>.</span>
+              <span>.</span>
+            </span>
+            {toolCalls.length > 0 && (
+              <span className="ml-1">
+                · {toolCalls.length} tool{toolCalls.length > 1 ? "s" : ""}
+              </span>
+            )}
+          </>
+        ) : (
+          <>
+            {thought && <span>{thinking ? "Thinking..." : "Thought"}</span>}
+            {thought && toolCalls.length > 0 && <span aria-hidden="true">·</span>}
+            {toolCalls.length > 0 && (
+              <span>
+                {allDone ? "Used " : "Running "}
+                {toolCalls.length} tool{toolCalls.length > 1 ? "s" : ""}
+              </span>
+            )}
+          </>
+        )}
+        {seconds !== null && seconds > 0 && (
+          <span className="tabular-nums">· {seconds} s</span>
         )}
       </button>
       {expanded && (

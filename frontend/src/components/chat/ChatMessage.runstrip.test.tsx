@@ -63,17 +63,42 @@ afterEach(() => {
 });
 
 describe("the run strip's disclosure", () => {
-  it("is open while the turn streams, and stays open once the answer lands", () => {
+  it("stays one animated line while the turn streams, and opens on click", () => {
     render(message({}), true);
-    expect(strip().getAttribute("aria-expanded")).toBe("true");
-    expect(container.textContent).toContain("Thinking...");
+    expect(strip().getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector(".run-label")?.textContent).toBe("Thinking");
 
-    // The answer arriving is exactly the case the old comment claimed would
-    // collapse the strip. It does not: only `live` speaks to the disclosure.
     render(message({ text: "The book is thin." }), true);
-    expect(strip().getAttribute("aria-expanded")).toBe("true");
+    expect(strip().getAttribute("aria-expanded")).toBe("false");
     expect(container.textContent).toContain("Thought");
-    expect(container.textContent).not.toContain("Thinking...");
+    expect(container.querySelector(".run-label")).toBeNull();
+
+    act(() => {
+      strip().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(strip().getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("names the call in flight with a verb, not the raw tool name", () => {
+    render(
+      message({
+        thought: undefined,
+        toolCalls: [
+          { tool_call_id: "t1", title: "get_prices", status: "completed" },
+          {
+            tool_call_id: "t2",
+            title: "mcp__mcp-hummingbot__get_portfolio_overview",
+            status: "in_progress",
+          },
+        ],
+      }),
+      true,
+    );
+    expect(container.querySelector(".run-label")?.textContent).toBe(
+      "Reading portfolio",
+    );
+    expect(container.textContent).toContain("2 tools");
+    expect(container.textContent).not.toContain("get portfolio overview");
   });
 
   it("is closed on a settled turn", () => {
@@ -81,15 +106,15 @@ describe("the run strip's disclosure", () => {
     expect(strip().getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("holds the user's own choice against the auto behaviour", () => {
+  it("holds the user's own choice against later chunks", () => {
     render(message({}), true);
     act(() => {
       strip().dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-    expect(strip().getAttribute("aria-expanded")).toBe("false");
+    expect(strip().getAttribute("aria-expanded")).toBe("true");
 
     render(message({ text: "The book is thin." }), true);
-    expect(strip().getAttribute("aria-expanded")).toBe("false");
+    expect(strip().getAttribute("aria-expanded")).toBe("true");
   });
 });
 
@@ -111,6 +136,9 @@ describe("a call the user cut off (FU-06)", () => {
       true,
     );
 
+    act(() => {
+      strip().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
     const rows = Array.from(container.querySelectorAll(".font-mono")).map(
       (el) => el.parentElement!,
     );
