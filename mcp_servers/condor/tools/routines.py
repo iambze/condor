@@ -565,7 +565,7 @@ async def _hand_off(name: str, instance_id: str) -> dict:
 
 def _result_payload(name: str, instance_id: str, inst: dict) -> dict:
     """Shape a finished instance record into the tool's result dict."""
-    return {
+    payload = {
         "name": name,
         "instance_id": instance_id,
         "status": inst.get("status"),
@@ -580,6 +580,15 @@ def _result_payload(name: str, instance_id: str, inst: dict) -> dict:
             "sections": inst.get("sections"),
         },
     }
+    if inst.get("result_truncated"):
+        # Say so rather than hand back a prefix that reads as the whole report.
+        payload["result"]["truncated"] = True
+        payload["note"] = (
+            f"Result text clipped to {len(payload['result']['text'])} of "
+            f"{inst.get('result_length')} chars. For the full text, run it with "
+            "run_code: `r = await call_routine(...)` and print the lines you need."
+        )
+    return payload
 
 
 async def run_routine(
