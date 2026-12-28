@@ -391,7 +391,9 @@ export function AgentChatTab() {
                   normalizeAgentSlug(c.agent_slug ?? "") === slug &&
                   (c.turn_count ?? 0) > 0,
               )
-              .sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0))[0];
+              .sort((a, b) =>
+                String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")),
+              )[0];
           } catch {
             // Unreadable list: fall through to a new chat.
           }
