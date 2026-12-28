@@ -303,6 +303,13 @@ class WebRoutineContext:
 # in a process designed to run for weeks.
 _MAX_RESULTS = 200
 
+# Cap on the result text an instance read returns. It used to be 2000 chars,
+# cut silently: a routine whose report ends with its machine-readable lines
+# (a loop's NOTIFY / JSON handoff) lost exactly those, and a caller had no way
+# to tell. Large enough for any line-oriented report, still bounded for the
+# dashboard; a cut is now flagged with ``result_truncated``.
+RESULT_TEXT_MAX_CHARS = 20000
+
 # CORR-163: the same bound, applied to the instance records themselves.
 # `_results` was the expensive half of the leak (a RoutineResult can pin a raw
 # PNG) but the `_instances` entry that owns it leaked in exactly the same shape:
@@ -559,7 +566,10 @@ class RoutineStore:
         result = self._results.get(instance_id)
         if result:
             entry["has_result"] = True
-            entry["result_text"] = result.text[:2000]
+            text = result.text or ""
+            entry["result_text"] = text[:RESULT_TEXT_MAX_CHARS]
+            entry["result_truncated"] = len(text) > RESULT_TEXT_MAX_CHARS
+            entry["result_length"] = len(text)
             entry["has_chart"] = result.chart_image is not None
             entry["table_data"] = result.table_data
             entry["table_columns"] = result.table_columns
