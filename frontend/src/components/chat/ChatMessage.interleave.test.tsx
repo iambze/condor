@@ -52,6 +52,13 @@ function render(msg: ChatMessage) {
 
 /** The opened run, one line per row, in the order the DOM holds them. */
 function rows(): string[] {
+  // A live strip is one collapsed line; the run opens when the user asks.
+  const closed = container.querySelector("button[aria-expanded='false']");
+  if (closed) {
+    act(() => {
+      closed.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+  }
   const strip = container.querySelector("button[aria-expanded='true']");
   expect(strip).not.toBeNull();
   const body = strip!.parentElement!.querySelector("div");
