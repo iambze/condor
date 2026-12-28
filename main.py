@@ -766,6 +766,12 @@ async def startup(application: Application) -> None:
 
     get_routine_store().set_bot(outbound_bot)
 
+    # Continuous routines listed in data/routine_autostart.json come back after
+    # every restart (MCP/web-started ones are otherwise lost with the process).
+    from condor.routine_autostart import start_autostart_routines
+
+    await start_autostart_routines()
+
     # Start ServerDataService (unified server-centric cache)
     from condor.server_data_service import get_server_data_service
     from condor.server_data_service import register_default_fetches as sds_register
