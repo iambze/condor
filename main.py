@@ -704,6 +704,49 @@ def _spawn_background(coro, label: str) -> asyncio.Task:
     return task
 
 
+# Set by _run_dual once uvicorn is accepting connections. Boot reconciliation
+# waits on it, because the loops it restarts reach Condor through the web port.
+_WEB_READY = asyncio.Event()
+
+# Upper bound on that wait: if uvicorn never reports started (a bind failure is
+# fatal anyway), the loops still come back rather than staying down.
+WEB_READY_TIMEOUT_SEC = 60.0
+
+
+async def _mark_web_ready(server, web_task: asyncio.Task) -> None:
+    """Set ``_WEB_READY`` as soon as ``server`` is serving, or ``web_task`` ends."""
+    while not getattr(server, "started", False) and not web_task.done():
+        await asyncio.sleep(0.1)
+    _WEB_READY.set()
+
+
+async def _reconcile_boot_when_web_ready(outbound_bot) -> None:
+    """Run boot reconciliation once the web port is up, then notify the owner."""
+    try:
+        await asyncio.wait_for(_WEB_READY.wait(), timeout=WEB_READY_TIMEOUT_SEC)
+    except asyncio.TimeoutError:
+        logger.warning(
+            "Web server not ready after %.0fs; reconciling loops anyway",
+            WEB_READY_TIMEOUT_SEC,
+        )
+
+    from condor.runtime.loops import get_supervisor
+
+    try:
+        report = await get_supervisor().reconcile_boot()
+        if report.total or report.orphaned_executors:
+            logger.warning(
+                "Boot reconciliation: %d interrupted, %d restarted, "
+                "%d orphaned executors",
+                report.total,
+                len(report.restarted),
+                len(report.orphaned_executors),
+            )
+            await _notify_interrupted_runs(outbound_bot, report)
+    except Exception:
+        logger.exception("Boot reconciliation failed; continuing startup")
+
+
 async def startup(application: Application) -> None:
     """Bring the process up: commands, caches, supervisors, boot reconciliation.
 
@@ -807,21 +850,13 @@ async def startup(application: Application) -> None:
 
     # Settle whatever the previous process left running: mark orphaned loops
     # interrupted, restart only the ones that opted in, and tell the owner once.
-    from condor.runtime.loops import get_supervisor
-
-    try:
-        report = await get_supervisor().reconcile_boot()
-        if report.total or report.orphaned_executors:
-            logger.warning(
-                "Boot reconciliation: %d interrupted, %d restarted, "
-                "%d orphaned executors",
-                report.total,
-                len(report.restarted),
-                len(report.orphaned_executors),
-            )
-            await _notify_interrupted_runs(outbound_bot, report)
-    except Exception:
-        logger.exception("Boot reconciliation failed; continuing startup")
+    # Deferred until the dashboard is listening: a restarted loop's first tick
+    # calls the Condor MCP tools, which go through the web port, and uvicorn
+    # only binds after startup() returns -- so reconciling inline made tick #1
+    # of every restarted loop fail with "connection refused".
+    _spawn_background(
+        _reconcile_boot_when_web_ready(outbound_bot), "Boot reconciliation"
+    )
 
     # Schedule periodic update checks (notifies admin)
     from handlers.admin.update import schedule_update_checks
@@ -1349,8 +1384,9 @@ async def _run_dual(application: Application) -> None:
 
     # Initialize and start the Telegram application. startup() runs between
     # initialize() and start_polling() — the same slot PTB gives post_init — so
-    # commands, caches and boot reconciliation are settled before the first
-    # update is dispatched.
+    # commands and caches are settled before the first update is dispatched.
+    # Boot reconciliation is only scheduled there: it waits for the web server
+    # below, because the loops it restarts call Condor through the web port.
     #
     # Local mode skips that lifecycle rather than faking it (FEAT-049): the
     # Application is built but never initialized, so nothing polls and no handler
@@ -1533,6 +1569,8 @@ async def _run_dual(application: Application) -> None:
 
     # Run uvicorn as a task
     web_task = asyncio.create_task(server.serve())
+    # Releases boot reconciliation (spawned in startup) once the port is open.
+    _spawn_background(_mark_web_ready(server, web_task), "Web ready signal")
     stop_task = asyncio.create_task(shutdown_event.wait())
 
     try:
