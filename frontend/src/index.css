@@ -534,3 +534,52 @@ body {
     cursor: not-allowed;
   }
 }
+
+/* Run strip: the live activity label swaps in with a short rise, and three
+   dots pulse beside it. Both are off under reduced motion. */
+@keyframes run-label-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes run-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+
+.run-label {
+  display: inline-block;
+  animation: run-label-in 150ms ease-out;
+}
+
+.run-dots span {
+  display: inline-block;
+  animation: run-dot 1.2s infinite ease-in-out;
+}
+
+.run-dots span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.run-dots span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run-label,
+  .run-dots span {
+    animation: none;
+  }
+}
