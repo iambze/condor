@@ -690,6 +690,13 @@ export function useChatSocket() {
   // Conversations already fetched, so an ordinary roster refresh doesn't
   // re-hydrate a slot and clobber what is on screen.
   const hydratedSlots = useRef<Set<string>>(new Set());
+  // Slots whose `destroy_session` is on the wire but not yet confirmed. Opening
+  // one of them again in that window used to just focus it, and the late
+  // `session_destroyed` then removed it: an empty screen where the chat was.
+  const closingSlots = useRef<Set<string>>(new Set());
+  // Closing slots that were reopened: their pending `session_destroyed` is the
+  // old session's and must not remove the new one.
+  const reopenedSlots = useRef<Set<string>>(new Set());
   // Has this hook ever had a socket up? The second and every later `onopen` is
   // a *re*-connect, which is the one event that means "the wire may have
   // skipped a push" — a delegation's completion note, a routine's result. Those
@@ -1467,9 +1474,20 @@ export function useChatSocket() {
       const existing = slotsRef.current.find(
         (s) => s.info.slot_id === conversationId,
       );
-      if (existing) {
+      if (existing && !closingSlots.current.has(conversationId)) {
         if (focus) setActiveSlotId(conversationId);
         return;
+      }
+      if (existing) {
+        // Being closed: drop it now and resume for real. The socket keeps
+        // order, so the server destroys, then spawns again.
+        closingSlots.current.delete(conversationId);
+        reopenedSlots.current.add(conversationId);
+        hydratedSlots.current.delete(conversationId);
+        slotsRef.current = slotsRef.current.filter(
+          (s) => s.info.slot_id !== conversationId,
+        );
+        setSlots((prev) => prev.filter((s) => s.info.slot_id !== conversationId));
       }
 
       setSlots((prev) => [
@@ -1780,6 +1798,8 @@ export function useChatSocket() {
 
         case "session_destroyed": {
           const destroyedId = data.slot_id as string;
+          closingSlots.current.delete(destroyedId);
+          if (reopenedSlots.current.delete(destroyedId)) break;
           hydratedSlots.current.delete(destroyedId);
           // Dropped rather than flushed: the slot is being removed, so its
           // tail has nowhere to land, and `setSlots(remaining)` below replaces
@@ -2458,6 +2478,7 @@ export function useChatSocket() {
       }
       // Only the session goes; the transcript stays on the server, which is
       // what makes this reversible.
+      closingSlots.current.add(slotId);
       send({ action: "destroy_session", slot_id: slotId });
     },
     [send],
