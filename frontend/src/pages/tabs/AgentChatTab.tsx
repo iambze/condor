@@ -367,6 +367,51 @@ export function AgentChatTab() {
           return;
         }
       }
+      // "Mine with this agent" also means a conversation already on disk: with
+      // no live session, opening a blank chat would hide a whole history behind
+      // the welcome screen. Only for a bare open — a typed message or a "fresh"
+      // chat is a deliberate new conversation.
+      if (
+        (opts?.intent ?? "focus") === "focus" &&
+        !opts?.text &&
+        !opts?.files?.length
+      ) {
+        void (async () => {
+          let stored: ConversationMeta | undefined;
+          try {
+            const list = await queryClient.fetchQuery({
+              queryKey: ["conversations"],
+              queryFn: () => api.listConversations(),
+              staleTime: 5000,
+            });
+            stored = list
+              .filter(
+                (c) =>
+                  !c.archived &&
+                  normalizeAgentSlug(c.agent_slug ?? "") === slug &&
+                  (c.turn_count ?? 0) > 0,
+              )
+              .sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0))[0];
+          } catch {
+            // Unreadable list: fall through to a new chat.
+          }
+          if (stored) {
+            chat.resumeConversation(stored.id, {
+              agent_key: stored.agent_key,
+              server_name: stored.server_name || undefined,
+              agent_slug: stored.agent_slug,
+            });
+          } else {
+            startFresh(slug);
+          }
+        })();
+        return;
+      }
+      startFresh(slug, opts);
+      function startFresh(
+        slug: string,
+        opts?: { text?: string; files?: File[] },
+      ) {
       // A conversation is genuinely starting — the one moment that counts as
       // "opened it" for a cloned agent's "New" badge, wherever this call came
       // from.
@@ -386,9 +431,12 @@ export function AgentChatTab() {
       // image can open a conversation that does not exist yet.
       if (opts?.text || opts?.files?.length)
         chat.sendMessage(slotId, opts.text ?? "", opts.files);
+      }
     },
     [
       agents,
+      queryClient,
+      chat.resumeConversation,
       chat.sendMessage,
       chat.setActiveSlotId,
       chat.startSession,
