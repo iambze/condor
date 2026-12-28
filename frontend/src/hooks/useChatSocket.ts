@@ -695,8 +695,11 @@ export function useChatSocket() {
   // `session_destroyed` then removed it: an empty screen where the chat was.
   const closingSlots = useRef<Set<string>>(new Set());
   // Closing slots that were reopened: their pending `session_destroyed` is the
-  // old session's and must not remove the new one.
-  const reopenedSlots = useRef<Set<string>>(new Set());
+  // old session's and must not remove the new one. A count, not a flag: going
+  // back and forth sends one destroy per round trip, and each of their late
+  // confirmations has to be swallowed — a flag let the second one through, and
+  // it removed the live chat.
+  const reopenedSlots = useRef<Map<string, number>>(new Map());
   // Has this hook ever had a socket up? The second and every later `onopen` is
   // a *re*-connect, which is the one event that means "the wire may have
   // skipped a push" — a delegation's completion note, a routine's result. Those
@@ -1482,7 +1485,10 @@ export function useChatSocket() {
         // Being closed: drop it now and resume for real. The socket keeps
         // order, so the server destroys, then spawns again.
         closingSlots.current.delete(conversationId);
-        reopenedSlots.current.add(conversationId);
+        reopenedSlots.current.set(
+          conversationId,
+          (reopenedSlots.current.get(conversationId) ?? 0) + 1,
+        );
         hydratedSlots.current.delete(conversationId);
         slotsRef.current = slotsRef.current.filter(
           (s) => s.info.slot_id !== conversationId,
@@ -1798,8 +1804,14 @@ export function useChatSocket() {
 
         case "session_destroyed": {
           const destroyedId = data.slot_id as string;
+          const stale = reopenedSlots.current.get(destroyedId) ?? 0;
+          if (stale > 0) {
+            // The old session's confirmation: the slot on screen is a newer one.
+            if (stale === 1) reopenedSlots.current.delete(destroyedId);
+            else reopenedSlots.current.set(destroyedId, stale - 1);
+            break;
+          }
           closingSlots.current.delete(destroyedId);
-          if (reopenedSlots.current.delete(destroyedId)) break;
           hydratedSlots.current.delete(destroyedId);
           // Dropped rather than flushed: the slot is being removed, so its
           // tail has nowhere to land, and `setSlots(remaining)` below replaces

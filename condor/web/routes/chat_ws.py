@@ -107,6 +107,17 @@ def _session_key(user_id: int, slot_id: str) -> SessionKey:
     return SessionKey.web(user_id, slot_id)
 
 
+_lifecycle_gates: dict[str, asyncio.Lock] = {}
+
+
+def _lifecycle_gate(task_key: str) -> asyncio.Lock:
+    """Orders spawn and destroy of one conversation's session (FIFO)."""
+    gate = _lifecycle_gates.get(task_key)
+    if gate is None:
+        gate = _lifecycle_gates[task_key] = asyncio.Lock()
+    return gate
+
+
 def _slot_gate(task_key: str) -> asyncio.Lock:
     """The gate serialising takeovers of one slot, created on first use."""
     gate = _slot_gates.get(task_key)
@@ -688,16 +699,21 @@ async def _start(
     if current is not None:
         _pending_spawns[task_key] = current
     try:
-        return await _spawn(
-            ws,
-            user_id,
-            conversation_id,
-            agent_key,
-            server_name,
-            restored=restored,
-            agent_slug=agent_slug,
-            client_ref=client_ref,
-        )
+        # Behind a destroy for the same conversation that was sent first: the
+        # dashboard closes a chat when you leave it and reopens it when you come
+        # back, and the two run as separate tasks, so without this the destroy
+        # could land on the session the reopen had just created.
+        async with _lifecycle_gate(task_key):
+            return await _spawn(
+                ws,
+                user_id,
+                conversation_id,
+                agent_key,
+                server_name,
+                restored=restored,
+                agent_slug=agent_slug,
+                client_ref=client_ref,
+            )
     finally:
         _pending_spawns.pop(task_key, None)
 
@@ -1119,7 +1135,8 @@ async def _handle_destroy_session(ws: WebSocket, user_id: int, msg: dict) -> Non
     await _await_spawn(user_id, slot_id)
 
     session_key = _session_key(user_id, slot_id)
-    destroyed = await runtime.destroy(session_key)
+    async with _lifecycle_gate(f"{user_id}:{slot_id}"):
+        destroyed = await runtime.destroy(session_key)
 
     # Clean up active prompt task to prevent memory leaks
     task_key = f"{user_id}:{slot_id}"
