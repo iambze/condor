@@ -298,6 +298,12 @@ export interface ChatSlot {
    */
   pending?: boolean;
   /**
+   * The stored transcript is being read for the first time. An empty
+   * `messages` then means "not here yet", not "nothing was said", so the
+   * empty state must not show.
+   */
+  hydrating?: boolean;
+  /**
    * What this conversation has cost so far (FEAT-120): seeded from the stored
    * total on hydrate and advanced by each `prompt_done`. Absent until the
    * backend has measured something.
@@ -1386,6 +1392,11 @@ export function useChatSocket() {
       if (!conversationId) return;
       if (hydratedSlots.current.has(slotId) && !resync) return;
       hydratedSlots.current.add(slotId);
+      const setHydrating = (on: boolean) =>
+        setSlots((prev) =>
+          prev.map((s) => (s.info.slot_id === slotId ? { ...s, hydrating: on } : s)),
+        );
+      if (!resync) setHydrating(true);
       // Snapshotted before the await, so "was already on screen" is judged
       // against the moment the read was issued, not the moment it returned.
       const superseded = resync
@@ -1423,6 +1434,8 @@ export function useChatSocket() {
         // A conversation we cannot read is not worth breaking the chat over.
         // The slot keeps whatever it had; a later reconnect tries again.
         if (!resync) hydratedSlots.current.delete(slotId);
+      } finally {
+        if (!resync) setHydrating(false);
       }
     },
     [updateSlotMessages],

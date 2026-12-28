@@ -257,6 +257,16 @@ export function ChatThread({
         <div ref={contentRef} className={`flex min-h-full flex-col ${columnClassName}`}>
           {!slot ? (
             emptyState
+          ) : slot.messages.length === 0 && slot.hydrating ? (
+            // The transcript is still being read: showing the welcome now
+            // would flash it and then swap it for the history.
+            <div
+              className="flex flex-1 items-center justify-center"
+              role="status"
+              aria-label="Loading conversation"
+            >
+              <Loader2 className="h-5 w-5 animate-spin text-[var(--color-text-muted)] opacity-60" />
+            </div>
           ) : slot.messages.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center text-center">
               {(() => {
