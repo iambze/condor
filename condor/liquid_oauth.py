@@ -44,6 +44,49 @@ def _fresh(tok: dict) -> bool:
     return time.time() < float(tok.get("expires_at", 0)) - SKEW
 
 
+ALERT_EVERY = 6 * 3600
+
+
+def _env(name: str) -> str:
+    """Env var, falling back to the repo's .env (the proxy may run without it)."""
+    if os.environ.get(name):
+        return os.environ[name]
+    try:
+        for line in (Path(__file__).resolve().parent.parent / ".env").read_text().splitlines():
+            k, _, v = line.partition("=")
+            if k.strip() == name:
+                return v.strip().strip("'\"")
+    except OSError:
+        pass
+    return ""
+
+
+def _alert(path: Path, reason: str) -> None:
+    """Tell the admin on Telegram that the token cannot be refreshed (at most every 6h).
+
+    Best effort: an alert that fails must never mask the refresh error itself.
+    """
+    try:
+        stamp = path.with_suffix(".alerted")
+        if stamp.exists() and time.time() - stamp.stat().st_mtime < ALERT_EVERY:
+            return
+        token, chat = _env("TELEGRAM_TOKEN"), _env("ADMIN_USER_ID")
+        if not (token and chat):
+            return
+        text = (
+            "Liquid: renouvellement du token OAuth impossible, le proxy Liquid est "
+            f"hors service ({reason[:200]}). Il faut se reconnecter à Liquid."
+        )
+        body = urllib.parse.urlencode({"chat_id": chat, "text": text}).encode()
+        urllib.request.urlopen(
+            urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", body),
+            timeout=10,
+        ).close()
+        stamp.touch()
+    except Exception:
+        pass
+
+
 def get_access_token(force: bool = False) -> str:
     """A valid access token, refreshing under a cross-process lock if needed."""
     path = token_path()
@@ -63,8 +106,12 @@ def get_access_token(force: bool = False) -> str:
                 "client_id": latest["client_id"],
             }
         ).encode()
-        with urllib.request.urlopen(urllib.request.Request(TOKEN_URL, data), timeout=20) as r:
-            new = json.load(r)
+        try:
+            with urllib.request.urlopen(urllib.request.Request(TOKEN_URL, data), timeout=20) as r:
+                new = json.load(r)
+        except Exception as e:
+            _alert(path, f"{type(e).__name__}: {e}")
+            raise
         latest.update(new)
         latest["expires_at"] = time.time() + int(new.get("expires_in", 3600))
         _write(path, latest)
