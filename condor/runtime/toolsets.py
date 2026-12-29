@@ -366,6 +366,30 @@ def _hummingbot_mcp_args(
     )
 
 
+def _liquid_entries(agent_slug: str | None, execution_mode: str) -> list[dict[str, Any]]:
+    """The Liquid proxy, for an Agent that lists ``liquid`` in its ``tools:``.
+
+    Opt-in per agent and never in a rehearsal: a dry run must not be able to
+    reach an order tool of a venue whose paper/live mode lives server-side.
+    """
+    if not agent_slug or execution_mode:
+        return []
+    from condor.agents.agent import AgentStore
+    from condor.liquid_oauth import token_path
+
+    agent = AgentStore().get(agent_slug)
+    if agent is None or "liquid" not in (agent.tools or []) or not token_path().exists():
+        return []
+    return [
+        {
+            "name": "liquid",
+            "command": "uv",
+            "args": ["run", "python", "-m", "mcp_servers.liquid"],
+            "env": _env_entries(),
+        }
+    ]
+
+
 def build_mcp_servers_for_session(
     user_id: int,
     chat_id: int | str,
@@ -535,7 +559,7 @@ def build_mcp_servers_for_session(
             user_id,
             chat_id,
         )
-        return [condor]
+        return [condor, *_liquid_entries(agent_slug, execution_mode)]
 
     server = cm.get_server(server_name)
     if not server:
@@ -553,7 +577,7 @@ def build_mcp_servers_for_session(
             server_name,
             user_id,
         )
-        return [condor]
+        return [condor, *_liquid_entries(agent_slug, execution_mode)]
 
     # Credentials go in env, not argv: the API username/password used to sit on
     # the command line, where any local `ps` recovered them (SEC-095). The
@@ -580,4 +604,4 @@ def build_mcp_servers_for_session(
         ),
     }
 
-    return [mcp_hummingbot, condor]
+    return [mcp_hummingbot, condor, *_liquid_entries(agent_slug, execution_mode)]
