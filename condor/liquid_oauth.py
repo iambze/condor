@@ -116,3 +116,9 @@ def get_access_token(force: bool = False) -> str:
         latest["expires_at"] = time.time() + int(new.get("expires_in", 3600))
         _write(path, latest)
         return latest["access_token"]
+
+
+if __name__ == "__main__":
+    # Keep-alive for cron: force a refresh so an expired/revoked refresh token is
+    # noticed (and alerted) within hours instead of at the next agent call.
+    get_access_token(force=True)
