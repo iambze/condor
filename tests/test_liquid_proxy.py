@@ -41,3 +41,34 @@ def test_expired_token_refreshes_and_rotates(tmp_path, monkeypatch):
     saved = json.loads(f.read_text())
     assert saved["refresh_token"] == "R2" and saved["client_id"] == "c"
     assert oct(f.stat().st_mode & 0o777) == "0o600"
+
+
+def test_failed_refresh_alerts_once_and_still_raises(tmp_path, monkeypatch):
+    import urllib.request
+
+    import pytest
+
+    f = tmp_path / "token.json"
+    f.write_text(json.dumps({"access_token": "A", "refresh_token": "R", "client_id": "c",
+                             "expires_at": 0}))
+    monkeypatch.setenv("LIQUID_OAUTH_FILE", str(f))
+    monkeypatch.setenv("TELEGRAM_TOKEN", "t")
+    monkeypatch.setenv("ADMIN_USER_ID", "1")
+    sent = []
+
+    def fake_urlopen(req, timeout=0):
+        if "telegram" in req.full_url:
+            sent.append(req.full_url)
+
+            class R:
+                def close(self):
+                    pass
+
+            return R()
+        raise OSError("refresh refused")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    for _ in range(2):
+        with pytest.raises(OSError):
+            liquid_oauth.get_access_token()
+    assert len(sent) == 1
