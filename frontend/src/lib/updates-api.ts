@@ -23,6 +23,15 @@ export interface Facet {
   /** Commit subjects, for the `<details>` under a behind-count. */
   detail: string[];
   error: string | null;
+  /**
+   * The checkout is on a branch origin does not have (a fork's deploy branch).
+   * `behind` then counts commits on `compared_to` not merged into it, and the
+   * engine cannot fast-forward it, so `up_to_date` is true.
+   */
+  local_only?: boolean;
+  compared_to?: string;
+  /** One plain sentence about the state. Not an error. */
+  note?: string | null;
 }
 
 /**
@@ -178,4 +187,45 @@ export const updatesApi = {
 
   /** The run in flight, the last one, or `null`. Polled while a run is live. */
   getRun: () => adminFetch<{ run: Run | null }>("/api/v1/updates/run"),
+};
+
+// ── Fork sync (`fork/sync-upstream.sh`) ──
+
+export type ForkSyncMode = "check" | "apply";
+export type ForkSyncState = "running" | "succeeded" | "failed" | "cancelled";
+
+export interface ForkSyncRun {
+  id: string;
+  mode: ForkSyncMode;
+  push: boolean;
+  state: ForkSyncState;
+  started: number;
+  ended: number | null;
+  rc: number | null;
+  error: string | null;
+  from_commit: string | null;
+  target_commit: string | null;
+  post: { step: string; ok: boolean; output: string }[];
+  log_tail: string;
+}
+
+export interface ForkSyncStatus {
+  /** False on a checkout without the script: render nothing. */
+  available: boolean;
+  run: ForkSyncRun | null;
+}
+
+export const FORK_SYNC_KEY = ["updates-fork-sync"] as const;
+
+export const forkSyncApi = {
+  get: () => adminFetch<ForkSyncStatus>("/api/v1/updates/fork-sync"),
+  start: (mode: ForkSyncMode, push: boolean) =>
+    adminFetch<ForkSyncStatus>("/api/v1/updates/fork-sync/start", {
+      method: "POST",
+      body: JSON.stringify({ mode, push }),
+    }),
+  cancel: () =>
+    adminFetch<ForkSyncStatus>("/api/v1/updates/fork-sync/cancel", {
+      method: "POST",
+    }),
 };

@@ -57,6 +57,8 @@ def _facet_line(label: str, facet) -> str:
     current = f"`{escape_markdown_v2_code(facet.current)}`"
     if facet.error:
         return f"{label}: {current}\n" f"  {escape_markdown_v2('⚠ ' + facet.error)}"
+    if getattr(facet, "local_only", False):
+        return f"{label}: {current}\n  {escape_markdown_v2(facet.note or '')}"
     if facet.up_to_date:
         return f"{label}: {current} — up to date"
 
@@ -83,7 +85,9 @@ def _status_text(statuses) -> str:
             if facet is None:
                 continue
             lines.append(_facet_line("Image" if key == "image" else "Repo", facet))
-            if facet.detail and not facet.up_to_date:
+            if facet.detail and (
+                not facet.up_to_date or getattr(facet, "local_only", False)
+            ):
                 body = "\n".join(escape_markdown_v2_code(line) for line in facet.detail)
                 lines.append(f"```\n{body}\n```")
 
