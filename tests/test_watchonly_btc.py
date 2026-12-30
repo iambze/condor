@@ -38,6 +38,8 @@ def _no_waiting(monkeypatch):
     monkeypatch.setattr(btc, "REQUEST_DELAY", 0)
     monkeypatch.setattr(btc, "BACKOFF", 0)
     monkeypatch.setattr(btc, "_down_until", {})
+    monkeypatch.setattr(btc, "_throttled_until", {})
+    monkeypatch.delenv("WATCH_ONLY_TOR_PROXY", raising=False)
 
 
 # ------------------------------------------------------------ derivation ---

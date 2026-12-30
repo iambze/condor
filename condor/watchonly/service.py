@@ -31,12 +31,12 @@ from typing import Awaitable, Callable, Optional
 
 import aiohttp
 
-from condor.watchonly import btc, eth, sol
+from condor.watchonly import btc, eth, sol, tor
 
 logger = logging.getLogger(__name__)
 
-CACHE_TTL = 300.0  # seconds a good balance is served without asking an explorer
-ERROR_TTL = 60.0  # seconds a failure is remembered (do not hammer explorers)
+CACHE_TTL = 1800.0  # seconds a good balance is served without asking an explorer
+ERROR_TTL = 300.0  # seconds a failure is remembered (do not hammer explorers)
 PRICE_TTL = 120.0
 FIRST_SCAN_WAIT = 2.0  # a request waits this long for a cold scan, then moves on
 STALE_AFTER = (
@@ -139,7 +139,11 @@ async def _scan_btc(record: dict, state: btc.ScanState, session) -> btc.ScanResu
     deriver = _DERIVERS.get(record["value"])
     if deriver is None:
         deriver = _DERIVERS[record["value"]] = btc.XpubDeriver(record["value"])
-    return await btc.scan_xpub(deriver, fetch, state, fetch_many)
+    # Under Tor no batch: blockchain.info refuses Tor exits, and one request
+    # per address keeps any single explorer from receiving the whole set.
+    return await btc.scan_xpub(
+        deriver, fetch, state, None if tor.enabled() else fetch_many
+    )
 
 
 async def _scan_sol(record: dict, state, session) -> sol.SolHolding:
@@ -205,9 +209,8 @@ class WatchOnlyService:
         try:
             scanner = _SCANNERS[record["network"]]
             state = self._states.setdefault(aid, btc.ScanState())
-            async with aiohttp.ClientSession(
-                headers={"User-Agent": USER_AGENT}
-            ) as session:
+            # Carries account addresses: through Tor when configured.
+            async with tor.session({"User-Agent": USER_AGENT}) as session:
                 res = await scanner(record, state, session)
             self._cache[aid] = _Entry(
                 time.monotonic(), True, res.amount, res.used, None, res.staked

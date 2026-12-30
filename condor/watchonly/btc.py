@@ -35,12 +35,23 @@ from typing import Awaitable, Callable, Optional
 
 import aiohttp
 
+from condor.watchonly import tor
+
 logger = logging.getLogger(__name__)
 
 SATS = 100_000_000
 EXPLORERS = (
     "https://mempool.space/api",
     "https://blockstream.info/api",
+    "https://mempool.emzy.de/api",
+)
+# Under Tor (measured 2026-12-30, 16 lookups): blockstream.info over HTTPS
+# answers everything at concurrency 3; mempool.space's onion (end-to-end inside
+# Tor) allows ~1 request/s and emzy fewer, so they are fallbacks.
+# blockchain.info answers 403 to Tor, so the batched lookup is not used there.
+TOR_EXPLORERS = (
+    "https://blockstream.info/api",
+    "http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/api",
     "https://mempool.emzy.de/api",
 )
 MULTIADDR_URL = "https://blockchain.info/multiaddr"
@@ -52,8 +63,10 @@ RETRIES = 3
 BACKOFF = 1.5  # seconds, times the attempt number
 REQUEST_TIMEOUT = 20.0
 CONNECT_TIMEOUT = 5.0
+TOR_CONNECT_TIMEOUT = 20.0  # building a circuit / reaching an onion is slower
 PRICE_TIMEOUT = 1.5
 DOWN_FOR = 600.0  # seconds an unreachable explorer is skipped
+THROTTLED_FOR = 60.0  # seconds a rate-limiting explorer is tried last
 
 # host -> monotonic time until which it is skipped (unreachable: connect
 # failure or timeout). Shared by every scan in the process.
@@ -72,7 +85,23 @@ def _mark_down(host: str) -> None:
     _down_until[host] = time.monotonic() + DOWN_FOR
 
 
+# host -> monotonic time until which it goes last (kept answering 429).
+_throttled_until: dict[str, float] = {}
+
+
+def _is_throttled(host: str) -> bool:
+    return _throttled_until.get(host, 0.0) > time.monotonic()
+
+
+def explorers() -> tuple[str, ...]:
+    return TOR_EXPLORERS if tor.enabled() else EXPLORERS
+
+
 def _timeout(total: float = REQUEST_TIMEOUT) -> aiohttp.ClientTimeout:
+    if tor.enabled():
+        return aiohttp.ClientTimeout(
+            total=max(total, 30.0), connect=TOR_CONNECT_TIMEOUT
+        )
     return aiohttp.ClientTimeout(total=total, connect=CONNECT_TIMEOUT)
 
 
@@ -327,12 +356,16 @@ async def fetch_address_stats(
     marks the explorer down (skipped for ``DOWN_FOR``) and moves on at once.
     """
     errors: list[str] = []
-    for base in EXPLORERS:
+    # A rate-limiting explorer goes last for a while, so every address does
+    # not pay its retries before reaching one that answers. Still tried.
+    order = sorted(explorers(), key=lambda b: _is_throttled(_host(b)))
+    for base in order:
         host = _host(base)
         if _is_down(host):
             errors.append(f"{host}: skipped (down)")
             continue
-        for attempt in range(RETRIES):
+        throttled = _is_throttled(host)
+        for attempt in range(1 if throttled else RETRIES):
             try:
                 async with session.get(
                     f"{base}/address/{address}", timeout=_timeout()
@@ -352,6 +385,10 @@ async def fetch_address_stats(
                         )
                         return confirmed, unconfirmed, txs, host
                     errors.append(f"{host}: HTTP {resp.status}")
+                    if resp.status == 429 and (
+                        throttled or attempt == RETRIES - 1
+                    ):
+                        _throttled_until[host] = time.monotonic() + THROTTLED_FOR
                     if resp.status != 429 and resp.status < 500:
                         break
             except asyncio.CancelledError:
@@ -362,7 +399,8 @@ async def fetch_address_stats(
                 break
             except Exception as e:  # bad JSON, unexpected payload
                 errors.append(f"{host}: {type(e).__name__}")
-            await asyncio.sleep(BACKOFF * (attempt + 1))
+            if not throttled:
+                await asyncio.sleep(BACKOFF * (attempt + 1))
     raise RuntimeError("; ".join(errors[-4:]) or "no explorer answered")
 
 
