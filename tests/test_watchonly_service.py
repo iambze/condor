@@ -150,6 +150,18 @@ async def test_price_falls_back_to_mempool_and_missing_price_keeps_the_balance(
         return None
 
     monkeypatch.setattr(btc, "fetch_btc_usd", no_price)
+
+    async def mids(session):
+        return {"BTC": 40_000.0}
+
+    monkeypatch.setattr(service, "fetch_hyperliquid_mids", mids)
+    [row] = await WatchOnlyService().balances([rec])
+    assert row.usd_value == pytest.approx(0.0416 * 40_000)  # Hyperliquid fallback
+
+    async def no_mids(session):
+        return {}
+
+    monkeypatch.setattr(service, "fetch_hyperliquid_mids", no_mids)
     [row] = await WatchOnlyService().balances([rec])
     assert row.balance == pytest.approx(0.0416)
     assert row.usd_value == 0.0

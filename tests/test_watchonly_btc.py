@@ -37,6 +37,7 @@ XPRV = (
 def _no_waiting(monkeypatch):
     monkeypatch.setattr(btc, "REQUEST_DELAY", 0)
     monkeypatch.setattr(btc, "BACKOFF", 0)
+    monkeypatch.setattr(btc, "_down_until", {})
 
 
 # ------------------------------------------------------------ derivation ---
@@ -302,7 +303,30 @@ async def test_falls_back_to_blockstream_when_mempool_keeps_failing():
     )
     res = await btc.fetch_address_stats(s, XPUB_0_4)
     assert res[3] == "blockstream.info"
-    assert sum("mempool.space" in u for u in s.urls) == btc.RETRIES
+    # Unreachable is not retried: one try, then the explorer is skipped.
+    assert sum("mempool.space" in u for u in s.urls) == 1
+
+    s.urls.clear()
+    await btc.fetch_address_stats(s, XPUB_0_4)
+    assert not any("mempool.space" in u for u in s.urls)
+
+
+@pytest.mark.asyncio
+async def test_a_down_explorer_comes_back_after_down_for(monkeypatch):
+    btc._mark_down("mempool.space")
+    s = _Session(
+        {btc.EXPLORERS[0]: [_Resp(200, _OK)], btc.EXPLORERS[1]: [_Resp(200, _OK)]}
+    )
+    assert (await btc.fetch_address_stats(s, XPUB_0_4))[3] == "blockstream.info"
+    btc._down_until["mempool.space"] = 0.0
+    assert (await btc.fetch_address_stats(s, XPUB_0_4))[3] == "mempool.space"
+
+
+@pytest.mark.asyncio
+async def test_rate_limited_explorer_is_not_marked_down():
+    s = _Session({btc.EXPLORERS[0]: [_Resp(429)], btc.EXPLORERS[1]: [_Resp(200, _OK)]})
+    await btc.fetch_address_stats(s, XPUB_0_4)
+    assert not btc._is_down("mempool.space")
 
 
 @pytest.mark.asyncio
@@ -315,9 +339,7 @@ async def test_all_explorers_down_raises_without_leaking_the_address():
 
 @pytest.mark.asyncio
 async def test_client_error_skips_retries_and_tries_the_next_explorer():
-    s = _Session(
-        {btc.EXPLORERS[0]: [_Resp(400)], btc.EXPLORERS[1]: [_Resp(200, _OK)]}
-    )
+    s = _Session({btc.EXPLORERS[0]: [_Resp(400)], btc.EXPLORERS[1]: [_Resp(200, _OK)]})
     await btc.fetch_address_stats(s, XPUB_0_4)
     assert len(s.urls) == 2
 
@@ -328,3 +350,95 @@ async def test_price_from_mempool_and_none_on_failure():
     assert await btc.fetch_btc_usd(ok) == 95000.0
     bad = _Session({btc.EXPLORERS[0]: [OSError("x")]})
     assert await btc.fetch_btc_usd(bad) is None
+    # mempool.space is now marked down: the next price call does not wait on it
+    assert await btc.fetch_btc_usd(ok) is None
+
+
+# ---------------------------------------------------------- batched lookup ---
+
+
+class _MultiSession:
+    """Answers blockchain.info multiaddr from {address: (sats, n_tx)}."""
+
+    def __init__(self, chain, fail=None, drop=None):
+        self.chain, self.fail, self.drop = chain, fail, drop
+        self.calls = []
+
+    def get(self, url, params=None, timeout=None):
+        assert url == btc.MULTIADDR_URL
+        addrs = params["active"].split("|")
+        self.calls.append(addrs)
+        if self.fail is not None:
+            if isinstance(self.fail, Exception):
+                raise self.fail
+            return _Resp(self.fail)
+        rows = [
+            {
+                "address": a,
+                "final_balance": self.chain.get(a, (0, 0))[0],
+                "n_tx": self.chain.get(a, (0, 0))[1],
+            }
+            for a in addrs
+            if a != self.drop
+        ]
+        return _Resp(200, {"addresses": rows})
+
+
+@pytest.mark.asyncio
+async def test_xpub_scan_uses_one_batch_per_window():
+    deriver = btc.XpubDeriver(XPUB)
+    s = _MultiSession(
+        {deriver.address(0, 3): (3_000, 1), deriver.address(1, 0): (500, 2)}
+    )
+
+    async def fetch(address):
+        raise AssertionError("per-address lookup must not run")
+
+    res = await btc.scan_xpub(deriver, fetch, None, lambda a: btc.fetch_multiaddr(s, a))
+    assert (res.confirmed, res.unconfirmed, res.used) == (3_500, 0, 2)
+    assert res.sources == ["blockchain.info"]
+    assert len(s.calls) <= 4  # a couple of windows per chain, not ~46 requests
+    assert XPUB not in str(s.calls)  # addresses only, never the xpub
+
+
+@pytest.mark.asyncio
+async def test_batch_failure_falls_back_to_per_address():
+    deriver = btc.XpubDeriver(XPUB)
+    fetch, calls = _fake_chain(deriver, {(0, 0): (700, 0, 1)})
+    s = _MultiSession({}, fail=_Resp(503).status)
+
+    res = await btc.scan_xpub(deriver, fetch, None, lambda a: btc.fetch_multiaddr(s, a))
+    assert res.confirmed == 700
+    assert len(s.calls) == btc.RETRIES  # gave up on batching once, then per address
+    assert calls
+
+
+@pytest.mark.asyncio
+async def test_multiaddr_incomplete_answer_raises():
+    deriver = btc.XpubDeriver(XPUB)
+    a, b = deriver.address(0, 0), deriver.address(0, 1)
+    s = _MultiSession({}, drop=b)
+    with pytest.raises(RuntimeError):
+        await btc.fetch_multiaddr(s, [a, b])
+
+
+@pytest.mark.asyncio
+async def test_multiaddr_unreachable_marks_it_down():
+    s = _MultiSession({}, fail=OSError("x"))
+    with pytest.raises(RuntimeError):
+        await btc.fetch_multiaddr(s, [XPUB_0_4])
+    assert btc._is_down("blockchain.info")
+    with pytest.raises(RuntimeError):
+        await btc.fetch_multiaddr(s, [XPUB_0_4])
+    assert len(s.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_multiaddr_chunks_long_lists(monkeypatch):
+    monkeypatch.setattr(btc, "MULTIADDR_CHUNK", 3)
+    deriver = btc.XpubDeriver(XPUB)
+    addrs = [deriver.address(0, i) for i in range(7)]
+    s = _MultiSession({})
+    got, _ = await btc.fetch_multiaddr(s, addrs)
+    assert set(got) == set(addrs)
+    assert [len(c) for c in s.calls] == [3, 3, 1]
