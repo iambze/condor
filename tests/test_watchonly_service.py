@@ -100,9 +100,7 @@ def test_accounts_survive_a_restart_and_are_scoped_to_a_server(cm, tmp_path):
     assert ConfigManager(str(tmp_path / "config.yml")).list_watch_only(SERVER) == []
 
 
-def test_accounts_live_in_config_yml_so_the_secrets_backup_carries_them(
-    cm, tmp_path
-):
+def test_accounts_live_in_config_yml_so_the_secrets_backup_carries_them(cm, tmp_path):
     from condor import backup
 
     cm.add_watch_only(build_record("A", "btc", XPUB, SERVER))
@@ -188,10 +186,41 @@ async def test_failure_after_a_good_read_serves_the_last_balance_as_stale(
 
     monkeypatch.setitem(service._SCANNERS, "btc", _scanner(fail=True))
     svc._cache[rec["id"]].ts -= service.CACHE_TTL + 1  # expire
+    [first] = await svc.balances([rec], price_hint=1.0)
+    # Stale-while-revalidate: the expired balance is served at once, the
+    # failing refresh lands in the cache for the next request.
+    assert first.balance == pytest.approx(0.0416)
+    await asyncio.gather(*svc._tasks.values())
     [row] = await svc.balances([rec], price_hint=1.0)
 
     assert row.balance == pytest.approx(0.0416)
     assert row.stale and row.error
+
+
+@pytest.mark.asyncio
+async def test_an_expired_balance_is_served_without_waiting_for_the_refresh(
+    monkeypatch,
+):
+    svc = WatchOnlyService()
+    rec = build_record("L", "btc", XPUB, SERVER)
+    monkeypatch.setitem(service._SCANNERS, "btc", _scanner())
+    await svc.balances([rec], price_hint=1.0)
+
+    release = asyncio.Event()
+
+    async def slow(record, state, session):
+        await release.wait()
+        return btc.ScanResult(confirmed=5_000_000, used=5)
+
+    monkeypatch.setitem(service._SCANNERS, "btc", slow)
+    svc._cache[rec["id"]].ts -= service.CACHE_TTL + 1  # expire
+    [row] = await asyncio.wait_for(svc.balances([rec], price_hint=1.0), 0.5)
+    assert row.balance == pytest.approx(0.0416) and not row.stale
+
+    release.set()
+    await asyncio.gather(*svc._tasks.values())
+    [row] = await svc.balances([rec], price_hint=1.0)
+    assert row.balance == pytest.approx(0.05)
 
 
 @pytest.mark.asyncio
@@ -260,7 +289,9 @@ async def test_add_rejects_private_keys_duplicates_and_bad_networks(routes, cm):
         )
     assert e.value.status_code == 422
 
-    await routes.add_watch_only(SERVER, AddWatchOnlyRequest(name="a", value=ADDR), _USER)
+    await routes.add_watch_only(
+        SERVER, AddWatchOnlyRequest(name="a", value=ADDR), _USER
+    )
     with pytest.raises(HTTPException) as e:
         await routes.add_watch_only(
             SERVER, AddWatchOnlyRequest(name="b", value=ADDR), _USER
@@ -290,7 +321,9 @@ class _FakeSDS:
     _health = {}
 
     async def get_or_fetch(self, name, data_type, **kwargs):
-        return {"master": {"binance": [{"token": "BTC", "units": 0.01, "value": 500.0}]}}
+        return {
+            "master": {"binance": [{"token": "BTC", "units": 0.01, "value": 500.0}]}
+        }
 
 
 @pytest.fixture
