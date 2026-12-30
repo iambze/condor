@@ -1645,7 +1645,10 @@ export function Portfolio() {
             {/* About six rows tall, under the column headers and a tab's info
                 strip: the rest scrolls inside the pane, its headers in view,
                 rather than stretching the page. */}
-            <div className="max-h-56 overflow-auto">
+            {/* On a phone: taller (a 224px window inside a page that scrolls anyway
+                was a keyhole), and the first column — what the row is — stays
+                pinned while the numbers scroll sideways under it. */}
+            <div className="max-h-[65dvh] overflow-auto md:max-h-56 max-md:[&_tbody_td:first-child]:sticky max-md:[&_tbody_td:first-child]:left-0 max-md:[&_tbody_td:first-child]:z-[1] max-md:[&_tbody_td:first-child]:bg-[var(--color-surface)] max-md:[&_thead_th:first-child]:sticky max-md:[&_thead_th:first-child]:left-0 max-md:[&_thead_th:first-child]:z-[2] max-md:[&_thead_th:first-child]:bg-[var(--color-surface)]">
               <div style={{ display: tab === "assets" ? undefined : "none" }}>
                 {connectors.length === 0 ? (
                   <p className="py-3 text-center text-[var(--color-text-muted)]">No balances found</p>

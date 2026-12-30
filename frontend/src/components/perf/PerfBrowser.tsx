@@ -595,6 +595,11 @@ function BandTab({
 
 // ── Component ──
 
+/** Below Tailwind's `md`: the width the shell swaps to its phone layout at. */
+function isPhone(): boolean {
+  return typeof window !== "undefined" && window.matchMedia?.("(max-width: 767px)").matches === true;
+}
+
 export function PerfBrowser({
   controllers: controllersProp,
   bots,
@@ -627,9 +632,7 @@ export function PerfBrowser({
   const queryClient = useQueryClient();
   // Folded on a phone: the 288px scope column left the report beside it a
   // sliver of a 390px screen. Still one tap to open; a desktop starts open.
-  const [isCompact, setIsCompact] = useState(
-    () => typeof window !== "undefined" && window.matchMedia?.("(max-width: 767px)").matches === true,
-  );
+  const [isCompact, setIsCompact] = useState(isPhone);
   // One right-hand slot, three occupants. Config and logs used to be able to
   // fight for the same 380px column; as one value only one can win, and a
   // drawer the scope stops supporting simply stops being drawn (see
@@ -809,7 +812,12 @@ export function PerfBrowser({
     [setSearchParams],
   );
   const setScope = useCallback(
-    (next: string) => setParam(param, next, rootScope),
+    (next: string) => {
+      setParam(param, next, rootScope);
+      // On a phone the scope column lies over the report (see the sidebar),
+      // so picking a scope folds it: the report you just asked for is under it.
+      if (isPhone()) setIsCompact(true);
+    },
     [setParam, param, rootScope],
   );
   // Not namespaced by `param`, for the reason `?population=` is not: the run
@@ -2459,11 +2467,13 @@ export function PerfBrowser({
   });
 
   return (
-    <div className="flex h-full min-h-0 bg-[var(--color-bg)]">
-      {/* Left sidebar: the scope picker */}
+    <div className="relative flex h-full min-h-0 bg-[var(--color-bg)]">
+      {/* Left sidebar: the scope picker. Open on a phone it lies over the
+          report rather than beside it (288px of a 390px screen left the report
+          a sliver); from `md` up it sits in the row as before. */}
       <div
         className={`flex flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)] transition-all ${
-          isCompact ? "w-12" : "w-72"
+          isCompact ? "w-12" : "absolute inset-y-0 left-0 z-30 w-72 shadow-2xl md:static md:z-auto md:shadow-none"
         }`}
       >
         {/* Header: what is in scope, and what has been narrowed out of it.
@@ -2744,7 +2754,10 @@ export function PerfBrowser({
       ) : (
       <div className="flex flex-1 flex-col min-w-0">
         {/* Top bar */}
-        <div className="flex items-center justify-between border-b border-[var(--color-border)] px-5 py-2.5">
+        {/* Wraps on a phone: the scope's name on one line, its actions on the
+              next, scrolling sideways if they still do not fit — instead of the
+              actions shoving the name (and themselves) off the right edge. */}
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--color-border)] px-3 py-2.5 md:px-5">
           <div className="flex items-center gap-3 min-w-0">
             {activeCtrl ? (
               <>
@@ -2880,7 +2893,7 @@ export function PerfBrowser({
               </div>
             )}
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex max-w-full items-center gap-1.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none]">
             {/* The run this scope is narrowed to, and the way back out of it.
                 A filter that cannot be seen is a filter that cannot be undone,
                 which is the rule the bubbles beside the tree were built on —
@@ -2910,7 +2923,7 @@ export function PerfBrowser({
                 {runUnavailable}
               </span>
             )}
-            <div className="flex items-center border border-[var(--color-border)] rounded overflow-hidden mr-1">
+            <div className="flex shrink-0 items-center border border-[var(--color-border)] rounded overflow-hidden mr-1">
               <button
                 onClick={goUp}
                 disabled={navIdx <= 0}
@@ -3636,7 +3649,9 @@ export function PerfBrowser({
               user has left. Diagnostics is the one every scope supports: it is
               about the fleet, not about the row you happen to be standing on. */}
           {openDrawer && (
-            <div className="w-[380px] xl:w-[440px] shrink-0 border-l border-[var(--color-border)] flex flex-col bg-[var(--color-surface)]">
+            // Over the page on a phone — a 380px column beside the report needs a
+            // screen wider than the phone — and beside it from `md` up.
+            <div className="absolute inset-0 z-30 flex flex-col bg-[var(--color-surface)] md:static md:z-auto md:w-[380px] md:shrink-0 md:border-l md:border-[var(--color-border)] xl:w-[440px]">
               {openDrawer === "config" && activeCtrl ? (
                 <YamlConfigEditor
                   // Same: an editor keyed on the config id alone kept its unsaved
