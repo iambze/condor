@@ -122,13 +122,24 @@ class _Entry:
     staked: float = 0.0
 
 
+# xpub -> deriver, so derived addresses (pure-Python EC, ~10 ms each) are
+# computed once per process rather than on every scan. Public data only.
+_DERIVERS: dict[str, btc.XpubDeriver] = {}
+
+
 async def _scan_btc(record: dict, state: btc.ScanState, session) -> btc.ScanResult:
     async def fetch(address: str):
         return await btc.fetch_address_stats(session, address)
 
+    async def fetch_many(addresses: list[str]):
+        return await btc.fetch_multiaddr(session, addresses)
+
     if record["kind"] == "address":
         return await btc.scan_address(fetch, record["value"])
-    return await btc.scan_xpub(btc.XpubDeriver(record["value"]), fetch, state)
+    deriver = _DERIVERS.get(record["value"])
+    if deriver is None:
+        deriver = _DERIVERS[record["value"]] = btc.XpubDeriver(record["value"])
+    return await btc.scan_xpub(deriver, fetch, state, fetch_many)
 
 
 async def _scan_sol(record: dict, state, session) -> sol.SolHolding:
@@ -275,7 +286,10 @@ class WatchOnlyService:
         if hint and hint > 0:
             return float(hint)
         if symbol == "BTC":
-            return await self.btc_usd()
+            price = await self.btc_usd()
+            if price:
+                return price
+            # mempool.space unreachable: Hyperliquid's BTC mid below.
         ts, mids = self._mids
         if symbol not in mids or time.monotonic() - ts >= PRICE_TTL:
             try:
