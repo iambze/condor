@@ -62,6 +62,13 @@ class Facet:
     detail: list[str] = field(default_factory=list)
     error: str | None = None
     error_code: str = ""
+    local_only: bool = False
+    """The checkout is on a branch origin does not have (a fork's deploy branch,
+    a carried hotfix). ``behind`` then counts commits on ``compared_to`` that the
+    branch has not merged, and nothing here can fast-forward it."""
+    compared_to: str = ""
+    note: str | None = None
+    """One plain sentence about the state, shown under the version. Not an error."""
     """Which failure this is, for a surface that has to act on it.
 
     Set beside every ``error``. The alternative was matching on the message
@@ -222,6 +229,26 @@ async def _repo_facet(repo_dir: str) -> Facet:
         detail = lines[:_DETAIL_LINES]
         if behind > len(detail):
             detail.append(f"…and {behind - len(detail)} more")
+
+    if info.get("local_only"):
+        ref = str(info.get("compared_to") or "origin")
+        note = f"`{branch}` is a local branch (not on origin). " + (
+            f"{ref} has {behind} commit{'s' if behind != 1 else ''} it has not merged."
+            if behind
+            else f"It already contains everything on {ref}."
+        )
+        return Facet(
+            kind="repo",
+            current=f"{branch} @ {local}",
+            available=f"{ref} @ {info['remote_commit']}" if behind else None,
+            behind=behind,
+            # Nothing to fast-forward: offering Update would only fail.
+            up_to_date=True,
+            detail=detail,
+            local_only=True,
+            compared_to=ref,
+            note=note,
+        )
 
     return Facet(
         kind="repo",

@@ -30,6 +30,9 @@ ROUTES = [
     ("post", "/api/v1/updates/start", {"components": ["condor"]}),
     ("get", "/api/v1/updates/run", None),
     ("post", "/api/v1/updates/dismiss", {"run_id": "u-1"}),
+    ("get", "/api/v1/updates/fork-sync", None),
+    ("post", "/api/v1/updates/fork-sync/start", {"mode": "check"}),
+    ("post", "/api/v1/updates/fork-sync/cancel", None),
     # Last in the list and first in consequence: this one restarts the process.
     # It answers 409 for an admin with nothing pending, which is why it belongs
     # here rather than only in the relaunch tests — the gate runs first, so the
