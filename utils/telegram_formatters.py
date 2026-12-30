@@ -734,11 +734,21 @@ def format_portfolio_overview(
                         if value > 0:
                             total_value += value
 
+    # Watch-only accounts (Ledger xpub / address), read-only. They count in the
+    # headline total but are listed in their own section below.
+    watch_only = [
+        w for w in (overview_data or {}).get("watch_only") or [] if isinstance(w, dict)
+    ]
+    watch_only_usd = sum(float(w.get("usd") or 0) for w in watch_only)
+    total_value += watch_only_usd
+
     if total_value > 0:
         total_str = format_number(total_value)
         line = f"💵 *Total:* `{escape_markdown_v2(total_str)}`"
     else:
         line = f"💵 *Total:* `{escape_markdown_v2('$0.00')}`"
+    if watch_only_usd > 0:
+        line += f" \\(incl\\. Ledger `{escape_markdown_v2(format_number(watch_only_usd))}`\\)"
 
     message += line + "\n\n"
 
@@ -816,6 +826,21 @@ def format_portfolio_overview(
                     message += "```\n"
 
             message += "\n"
+
+    if watch_only:
+        message += f"*Ledger* _\\(watch\\-only\\)_ \\- `{escape_markdown_v2(format_number(watch_only_usd))}`\n"
+        for w in watch_only:
+            name = escape_markdown_v2(str(w.get("name") or "account"))
+            if w.get("error") and not w.get("balance"):
+                message += f"  🔒 *{name}* \\- _unavailable_\n"
+                continue
+            amount = escape_markdown_v2(
+                f"{float(w.get('balance') or 0):.8f} {w.get('symbol') or 'BTC'}"
+            )
+            usd = escape_markdown_v2(format_number(float(w.get("usd") or 0)))
+            stale = " _\\(stale\\)_" if w.get("error") else ""
+            message += f"  🔒 *{name}* \\- `{usd}` \\({amount}\\){stale}\n"
+        message += "\n"
 
     return message
 

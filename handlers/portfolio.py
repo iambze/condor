@@ -36,6 +36,7 @@ KEY_SERVER_NAME = "portfolio_server_name"
 KEY_SERVER_STATUS = "portfolio_server_status"
 KEY_BALANCES = "portfolio_balances"
 KEY_CONNECTOR_KEYS = "portfolio_connector_keys"
+KEY_WATCH_ONLY = "portfolio_watch_only"
 KEY_VIEW_MODE = "portfolio_view_mode"
 
 
@@ -108,6 +109,36 @@ def _get_connector_keys(balances: dict) -> list:
     # Sort by value descending
     connector_values.sort(key=lambda x: x["value"], reverse=True)
     return [c["key"] for c in connector_values]
+
+
+async def _load_watch_only(server_name: str) -> list:
+    """Ledger / watch-only rows for the overview, ``[]`` when none or on failure.
+
+    Read-only on purpose: accounts are added from the web dashboard, because an
+    xpub pasted into a chat stays in the chat history. Like the web portfolio,
+    its history chart (Hummingbot server snapshots) never includes them.
+    """
+    try:
+        from condor.watchonly.service import get_watch_only_service
+        from config_manager import get_config_manager
+
+        records = get_config_manager().list_watch_only(server_name)
+        if not records:
+            return []
+        rows = await get_watch_only_service().balances(records)
+        return [
+            {
+                "name": r.name,
+                "symbol": r.symbol,
+                "balance": r.balance,
+                "usd": r.usd_value,
+                "error": r.error,
+            }
+            for r in rows
+        ]
+    except Exception as e:
+        logger.warning(f"Watch-only balances unavailable: {type(e).__name__}")
+        return []
 
 
 def build_portfolio_keyboard(connector_keys: list) -> InlineKeyboardMarkup:
@@ -271,8 +302,10 @@ async def portfolio_command(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         reply_markup = build_portfolio_keyboard(connector_keys)
 
         # Render final message
+        watch_only = await _load_watch_only(server_name)
         overview_data = {
             "balances": balances,
+            "watch_only": watch_only,
         }
         formatted_message = format_portfolio_overview(
             overview_data,
@@ -297,6 +330,7 @@ async def portfolio_command(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         context.user_data[KEY_SERVER_STATUS] = server_status
         # Cache data for connector detail callbacks
         context.user_data[KEY_BALANCES] = balances
+        context.user_data[KEY_WATCH_ONLY] = watch_only
         context.user_data[KEY_CONNECTOR_KEYS] = connector_keys
 
     except Exception as e:
@@ -433,7 +467,10 @@ async def handle_back_to_overview(
     try:
         bot = query.get_bot()
 
-        overview_data = {"balances": balances}
+        overview_data = {
+            "balances": balances,
+            "watch_only": context.user_data.get(KEY_WATCH_ONLY) or [],
+        }
         overview_message = format_portfolio_overview(
             overview_data,
             server_name=server_name,
@@ -520,7 +557,8 @@ async def refresh_portfolio_dashboard(
         connector_keys = _get_connector_keys(balances)
         reply_markup = build_portfolio_keyboard(connector_keys)
 
-        overview_data = {"balances": balances}
+        watch_only = await _load_watch_only(server_name)
+        overview_data = {"balances": balances, "watch_only": watch_only}
         formatted_message = format_portfolio_overview(
             overview_data,
             server_name=server_name,
@@ -541,6 +579,7 @@ async def refresh_portfolio_dashboard(
         context.user_data[KEY_SERVER_NAME] = server_name
         context.user_data[KEY_SERVER_STATUS] = server_status
         context.user_data[KEY_BALANCES] = balances
+        context.user_data[KEY_WATCH_ONLY] = watch_only
         context.user_data[KEY_CONNECTOR_KEYS] = connector_keys
 
     except Exception as e:
