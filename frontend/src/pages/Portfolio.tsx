@@ -10,18 +10,15 @@ import {
   Layers,
   ArrowUpRight,
   ArrowDownRight,
-  Trash2,
 } from "lucide-react";
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { ChartState } from "@/components/charts/ChartState";
 import { NoServerCard } from "@/components/NoServerCard";
 import { PeriodMenu } from "@/components/ui/PeriodMenu";
 import { OrdersTab } from "@/components/portfolio/OrdersTab";
 import { PositionsTab } from "@/components/portfolio/PositionsTab";
-import { WatchOnlyAddForm } from "@/components/portfolio/WatchOnlyAccounts";
-import { useDeleteWatchOnly } from "@/hooks/useDeleteWatchOnly";
 import { ClosedTradesTab } from "@/components/trade/ClosedTradesTab";
 import { OrderHistoryTab } from "@/components/trade/OrderHistoryTab";
 import { PaneTabBar, PaneToggleBar } from "@/components/trade/PaneChrome";
@@ -574,15 +571,12 @@ function ConnectorRow({
   totalPortfolio,
   convertFromUsd,
   currencySymbol,
-  onDeleteWatchOnly,
 }: {
   connector: ConnectorBalance;
   sort: BalanceSort;
   totalPortfolio: number;
   convertFromUsd: (val: number) => number;
   currencySymbol: string;
-  /** Given on a watch-only row: removes the account. */
-  onDeleteWatchOnly?: (id: string, name: string) => void;
 }) {
   const [expanded, setExpanded] = useState(true);
   const Chevron = expanded ? ChevronDown : ChevronRight;
@@ -622,20 +616,6 @@ function ConnectorRow({
               <span title={connector.error} className="text-[10px] text-[var(--color-red)]">
                 {connector.balances.length > 0 ? "stale" : "unavailable"}
               </span>
-            )}
-            {connector.watch_only && connector.account_id && onDeleteWatchOnly && (
-              <button
-                type="button"
-                aria-label={`Remove ${connector.connector}`}
-                title="Remove this account"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDeleteWatchOnly(connector.account_id!, connector.connector);
-                }}
-                className="ml-1 rounded p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-red)]"
-              >
-                <Trash2 className="h-3 w-3" />
-              </button>
             )}
           </div>
         </td>
@@ -1249,12 +1229,6 @@ const PORTFOLIO_TABS: readonly string[] = ["positions", "orders", "history", "cl
 export function Portfolio() {
   const { server } = useServer();
   const queryClient = useQueryClient();
-  const deleteWatchOnly = useDeleteWatchOnly(server ?? "");
-  const removeWatchOnly = (id: string, name: string) => {
-    if (window.confirm(`Remove ${name}? Only the watch-only entry is deleted; nothing happens to the funds.`)) {
-      deleteWatchOnly.mutate(id);
-    }
-  };
   // Tab and period are real addresses here (Bots.tsx idiom): a default clears
   // its param rather than writing it, so `/portfolio` stays the canonical URL
   // for Assets over the default period, and a reload keeps what was picked.
@@ -1697,7 +1671,6 @@ export function Portfolio() {
                           totalPortfolio={totalUsd}
                           convertFromUsd={convertFromUsd}
                           currencySymbol={currencySymbol}
-                          onDeleteWatchOnly={removeWatchOnly}
                         />
                       ))}
                     </tbody>
@@ -1705,12 +1678,11 @@ export function Portfolio() {
                 )}
                 {/* The history chart above comes from the Hummingbot server's
                     snapshots and never includes watch-only balances. */}
-                {server && <WatchOnlyAddForm server={server} />}
-                {deleteWatchOnly.isError && (
-                  <p role="alert" className="px-3 pb-2 text-[11px] text-[var(--color-red)]">
-                    {deleteWatchOnly.error instanceof Error ? deleteWatchOnly.error.message : "Could not remove the account"}
-                  </p>
-                )}
+                <div className="px-3 py-2 text-[11px] text-[var(--color-text-muted)]">
+                  <Link to="/settings?tab=keys" className="hover:text-[var(--color-text)] hover:underline">
+                    Watch-only accounts (Ledger…) are managed in Settings → Keys and Wallets
+                  </Link>
+                </div>
               </div>
 
               <div style={{ display: tab === "positions" ? undefined : "none" }}>
