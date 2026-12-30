@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowUpCircle,
+  GitMerge,
   CheckCircle2,
   Circle,
   Loader2,
@@ -18,6 +19,10 @@ import { formatRelativeTime } from "@/lib/formatters";
 import {
   type Block,
   type ComponentStatus,
+  FORK_SYNC_KEY,
+  type ForkSyncMode,
+  type ForkSyncRun,
+  forkSyncApi,
   type Preflight,
   type Run,
   type Step,
@@ -243,6 +248,8 @@ export function UpdatesSettings() {
         />
       ))}
 
+      <ForkSyncCard />
+
       {stale.length > 1 && (
         <button
           onClick={() => preflightMut.mutate(stale.map((c) => c.key))}
@@ -323,7 +330,7 @@ function ComponentCard({
                     </span>
                   </>
                 )}
-                {facet.behind > 0 && (
+                {facet.behind > 0 && !facet.local_only && (
                   <span className="text-[var(--color-text-muted)]">
                     {facet.behind} commit{facet.behind === 1 ? "" : "s"} behind
                   </span>
@@ -331,6 +338,11 @@ function ComponentCard({
               </div>
               {facet.error && (
                 <p className="mt-1 pl-14 text-[var(--color-red)]">{facet.error}</p>
+              )}
+              {facet.note && !facet.error && (
+                <p className="mt-1 pl-14 text-[var(--color-text-muted)]">
+                  {facet.note}
+                </p>
               )}
               {facet.detail.length > 0 && (
                 <details className="mt-1 pl-14">
@@ -632,6 +644,182 @@ function FinishedView({
       >
         {isDismissing ? "Dismissing..." : "Done"}
       </button>
+    </div>
+  );
+}
+
+/**
+ * The fork's own update path: `fork/sync-upstream.sh`.
+ *
+ * Rendered only where the checkout carries the script (the server answers
+ * `available: false` everywhere else). Check rebases the patch stack onto
+ * upstream in a scratch worktree and runs the tests, changing nothing; Apply
+ * does the same and then moves `stack/*` and rebuilds `deploy/local`.
+ */
+function ForkSyncCard() {
+  const qc = useQueryClient();
+  const [confirmApply, setConfirmApply] = useState(false);
+  const [push, setPush] = useState(true);
+
+  const query = useQuery({
+    queryKey: FORK_SYNC_KEY,
+    queryFn: forkSyncApi.get,
+    retry: false,
+    refetchInterval: (q) => (q.state.data?.run?.state === "running" ? 2000 : false),
+  });
+  const run = query.data?.run ?? null;
+  const running = run?.state === "running";
+
+  const startMut = useMutation({
+    mutationFn: ({ mode, push }: { mode: ForkSyncMode; push: boolean }) =>
+      forkSyncApi.start(mode, push),
+    onSuccess: (data) => {
+      setConfirmApply(false);
+      qc.setQueryData(FORK_SYNC_KEY, data);
+    },
+  });
+  const cancelMut = useMutation({
+    mutationFn: forkSyncApi.cancel,
+    onSuccess: (data) => qc.setQueryData(FORK_SYNC_KEY, data),
+  });
+
+  // A finished apply moved the code: refresh the versions and the relaunch banner.
+  const finishedId = run && !running ? run.id : null;
+  useEffect(() => {
+    if (!finishedId) return;
+    qc.invalidateQueries({ queryKey: UPDATES_STATUS_KEY });
+    qc.invalidateQueries({ queryKey: RELAUNCH_KEY });
+  }, [finishedId, qc]);
+
+  if (!query.data?.available) return null;
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--color-text)]">
+            <GitMerge className="h-3.5 w-3.5" />
+            Sync with upstream
+          </h3>
+          <p className="mt-1 text-xs leading-relaxed text-[var(--color-text-muted)]">
+            Replays the patch stack on the latest Hummingbot and runs the tests.{" "}
+            <strong>Check</strong> changes nothing. <strong>Apply</strong> then
+            rebuilds <span className="font-mono">deploy/local</span>; Condor
+            needs a relaunch afterwards.
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button
+          onClick={() => startMut.mutate({ mode: "check", push: false })}
+          disabled={running || startMut.isPending}
+          className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-xs font-medium text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] disabled:opacity-50"
+        >
+          Check
+        </button>
+        <button
+          onClick={() => setConfirmApply(true)}
+          disabled={running || startMut.isPending}
+          className="rounded-md bg-[var(--color-primary-fill)]/15 px-3 py-1.5 text-xs font-medium text-[var(--color-primary)] transition-opacity hover:opacity-80 disabled:opacity-50"
+        >
+          Apply
+        </button>
+        {running && (
+          <button
+            onClick={() => cancelMut.mutate()}
+            disabled={cancelMut.isPending}
+            className="ml-auto rounded-md px-3 py-1.5 text-xs font-medium text-[var(--color-red)] transition-colors hover:bg-[var(--color-red)]/10 disabled:opacity-50"
+          >
+            Cancel
+          </button>
+        )}
+      </div>
+
+      {startMut.isError && (
+        <p className="mt-2 text-xs text-[var(--color-red)]">
+          {(startMut.error as Error).message}
+        </p>
+      )}
+
+      {run && <ForkSyncRunView run={run} />}
+
+      <ConfirmDialog
+        open={confirmApply}
+        title="Apply the upstream sync?"
+        confirmLabel="Apply"
+        pendingLabel="Starting..."
+        isPending={startMut.isPending}
+        isError={startMut.isError}
+        errorText={(startMut.error as Error | null)?.message}
+        onConfirm={() => startMut.mutate({ mode: "apply", push })}
+        onClose={() => setConfirmApply(false)}
+      >
+        <p>
+          Rebases every <span className="font-mono">stack/*</span> branch onto
+          upstream, runs the full tests, then moves the branches and rebuilds{" "}
+          <span className="font-mono">deploy/local</span> in place. A snapshot
+          tag is taken first. Nothing moves if a rebase conflicts or a test
+          fails.
+        </p>
+        <label className="mt-3 flex items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={push}
+            onChange={(e) => setPush(e.target.checked)}
+          />
+          Push to the fork afterwards (never to origin)
+        </label>
+      </ConfirmDialog>
+    </div>
+  );
+}
+
+function ForkSyncRunView({ run }: { run: ForkSyncRun }) {
+  const running = run.state === "running";
+  const ok = run.state === "succeeded";
+  const label =
+    run.mode === "apply" ? `Apply${run.push ? " + push" : ""}` : "Check";
+  const when = run.ended ?? run.started;
+
+  return (
+    <div className="mt-3 space-y-2 text-xs">
+      <div className="flex items-center gap-1.5">
+        {running ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--color-primary)]" />
+        ) : ok ? (
+          <CheckCircle2 className="h-3.5 w-3.5 text-[var(--color-green)]" />
+        ) : (
+          <XCircle className="h-3.5 w-3.5 text-[var(--color-red)]" />
+        )}
+        <span className="text-[var(--color-text)]">
+          {label}{" "}
+          {running
+            ? "running…"
+            : ok
+              ? "passed"
+              : run.state === "cancelled"
+                ? "cancelled"
+                : "failed"}
+        </span>
+        <span
+          className="ml-auto text-[11px] text-[var(--color-text-muted)]"
+          title={new Date(when * 1000).toLocaleString(undefined, tz())}
+        >
+          {formatRelativeTime(when)}
+        </span>
+      </div>
+      {run.error && <p className="text-[var(--color-text-muted)]">{run.error}</p>}
+      {run.log_tail && (
+        <details open={running || !ok}>
+          <summary className="cursor-pointer text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
+            Output
+          </summary>
+          <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap rounded bg-[var(--color-bg)] p-2 font-mono text-[11px] text-[var(--color-text-muted)]">
+            {run.log_tail}
+          </pre>
+        </details>
+      )}
     </div>
   );
 }
