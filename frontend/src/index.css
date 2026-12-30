@@ -441,6 +441,17 @@ body {
   margin: 0.15em 0;
 }
 
+/* Long words and inline code (file paths, ids, hashes) break instead of
+   widening the message. `anywhere` on code also lowers a table cell's minimum
+   width, so a table of paths can fit the column instead of scrolling. */
+.chat-markdown {
+  overflow-wrap: break-word;
+}
+
+.chat-markdown :not(pre) > code {
+  overflow-wrap: anywhere;
+}
+
 .chat-markdown code {
   font-family: var(--font-mono);
   font-size: 0.85em;
@@ -462,6 +473,17 @@ body {
   background: none;
   padding: 0;
   font-size: 0.8em;
+}
+
+/* The table's own sideways scroll, so it never widens the transcript. */
+.chat-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0.5em 0;
+}
+
+.chat-table-wrap > table {
+  margin: 0;
 }
 
 .chat-markdown table {
