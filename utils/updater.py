@@ -191,6 +191,8 @@ async def check_for_updates(repo_dir: str = CONDOR_DIR) -> dict:
         - commit_log: str (summary of new commits)
         - branch: str
         - error: str | None
+        - local_only: bool (the branch is not on origin; see _compare_local_branch)
+        - compared_to: str (the ref commits_behind was counted against)
     """
     result = {
         "up_to_date": True,
@@ -200,6 +202,8 @@ async def check_for_updates(repo_dir: str = CONDOR_DIR) -> dict:
         "commit_log": "",
         "branch": "",
         "error": None,
+        "local_only": False,
+        "compared_to": "",
     }
 
     try:
@@ -209,12 +213,9 @@ async def check_for_updates(repo_dir: str = CONDOR_DIR) -> dict:
         # Fetch latest from remote
         rc, fetch_out = await _run_git("fetch", "origin", branch, repo_dir=repo_dir)
         if rc != 0:
-            result["error"] = (
-                f"`{branch}` is not on origin, so there is nothing to compare "
-                "against — push it, or switch to a branch that tracks origin."
-                if is_missing_remote_ref(fetch_out)
-                else "Failed to fetch from remote"
-            )
+            if is_missing_remote_ref(fetch_out):
+                return await _compare_local_branch(result, branch, repo_dir)
+            result["error"] = "Failed to fetch from remote"
             return result
 
         # Get local and remote commits
@@ -251,6 +252,51 @@ async def check_for_updates(repo_dir: str = CONDOR_DIR) -> dict:
         logger.error("Error checking for updates: %s", e)
         result["error"] = str(e)
 
+    return result
+
+
+async def _compare_local_branch(result: dict, branch: str, repo_dir: str) -> dict:
+    """A branch origin does not have: report how far origin's default branch moved.
+
+    A long-lived local branch (a fork's deploy branch, a hotfix carried on top
+    of upstream) is a normal way to run an install, not an error. There is
+    nothing to fast-forward to, so the result says ``up_to_date`` -- no button
+    can act on it -- while ``commits_behind`` counts the upstream commits not
+    yet merged into this branch, and ``local_only``/``compared_to`` say so.
+    """
+    default = await remote_default_branch(repo_dir)
+    if default is None:
+        result["error"] = (
+            f"`{branch}` is not on origin, and origin's default branch is "
+            "unknown, so there is nothing to compare against."
+        )
+        return result
+
+    rc, _ = await _run_git("fetch", "origin", default, repo_dir=repo_dir)
+    if rc != 0:
+        result["error"] = "Failed to fetch from remote"
+        return result
+
+    ref = f"origin/{default}"
+    _, local = await _run_git("rev-parse", "--short", "HEAD", repo_dir=repo_dir)
+    _, remote = await _run_git("rev-parse", "--short", ref, repo_dir=repo_dir)
+    _, count_str = await _run_git(
+        "rev-list", "--count", f"HEAD..{ref}", repo_dir=repo_dir
+    )
+    behind = int(count_str) if count_str.isdigit() else 0
+    result.update(
+        local_commit=local,
+        remote_commit=remote,
+        commits_behind=behind,
+        up_to_date=True,
+        local_only=True,
+        compared_to=ref,
+    )
+    if behind:
+        _, log = await _run_git(
+            "log", "--oneline", f"HEAD..{ref}", "--max-count=10", repo_dir=repo_dir
+        )
+        result["commit_log"] = log
     return result
 
 

@@ -189,3 +189,48 @@ async def post_relaunch(user: WebUser = Depends(get_current_user)) -> dict:
         "relaunching": True,
         "target_commit": (pending.get("target_commit") or "")[:7],
     }
+
+
+# ── Fork sync: fork/sync-upstream.sh, only where the checkout carries it ──
+
+
+class ForkSyncRequest(BaseModel):
+    """``check`` rebases and tests in a scratch worktree and changes nothing;
+    ``apply`` also moves ``stack/*`` and rebuilds ``deploy/local``."""
+
+    mode: str = "check"
+    push: bool = False
+
+
+@router.get("/fork-sync")
+async def get_fork_sync(user: WebUser = Depends(get_current_user)) -> dict:
+    """Whether this checkout has the fork's sync script, and its last run."""
+    require_admin(user)
+    from condor.updates import fork_sync
+
+    return fork_sync.status()
+
+
+@router.post("/fork-sync/start", status_code=202)
+async def start_fork_sync(
+    body: ForkSyncRequest, user: WebUser = Depends(get_current_user)
+) -> dict:
+    """Start the script in the background; the panel polls ``GET /fork-sync``."""
+    require_admin(user)
+    from condor.updates import fork_sync
+
+    state, error = await fork_sync.start(body.mode, body.push, actor_user_id=user.id)
+    if error:
+        raise HTTPException(status_code=409, detail=error)
+    log.info("Fork sync (%s) started from the dashboard by user %s", body.mode, user.id)
+    return fork_sync.status()
+
+
+@router.post("/fork-sync/cancel")
+async def cancel_fork_sync(user: WebUser = Depends(get_current_user)) -> dict:
+    """Stop the run in flight."""
+    require_admin(user)
+    from condor.updates import fork_sync
+
+    await fork_sync.cancel()
+    return fork_sync.status()

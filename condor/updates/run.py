@@ -291,15 +291,24 @@ def relaunch_pending() -> dict[str, Any] | None:
 
 
 def _note_relaunch(run: Run, before: str, after: str, branch: str) -> None:
+    note_relaunch(run.id, before, after, branch)
+
+
+def note_relaunch(run_id: str, before: str, after: str, branch: str) -> None:
+    """Record that new code is on disk and this process is not running it.
+
+    Public for the fork's sync (``condor.updates.fork_sync``), which moves the
+    code without an engine run and owes the same relaunch.
+    """
     global _relaunch
     _relaunch = {
-        "run_id": run.id,
+        "run_id": run_id,
         "from_commit": before,
         "target_commit": after,
         "branch": branch,
         "at": time.time(),
     }
-    log.info("Update %s landed %s → %s; relaunch owed", run.id, before[:7], after[:7])
+    log.info("Update %s landed %s → %s; relaunch owed", run_id, before[:7], after[:7])
 
 
 # ── The live run ──

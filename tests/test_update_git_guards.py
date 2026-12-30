@@ -162,9 +162,55 @@ async def test_a_tracked_branch_still_passes_the_guard(cloned):
 
 
 @pytest.mark.asyncio
-async def test_the_status_card_says_why_it_cannot_compare(cloned):
-    """``Failed to fetch from remote`` was the only thing the card ever said."""
+async def test_a_local_branch_is_compared_to_origins_default_branch(cloned):
+    """A fork's deploy branch is a normal way to run, not an error.
+
+    The card used to say "not on origin, nothing to compare" in red and still
+    offer an Update that could only fail. Now it counts what origin's default
+    branch has that the local branch has not merged, and offers nothing.
+    """
+    _git("checkout", "-q", "-b", "deploy/local", cwd=cloned)
+    (cloned / "mine.txt").write_text("x\n")
+    _git("add", "-A", cwd=cloned)
+    _git("commit", "-qm", "local patch", cwd=cloned)
+
+    info = await updater.check_for_updates(repo_dir=str(cloned))
+    assert info["error"] is None
+    assert info["local_only"] is True
+    assert info["compared_to"] == "origin/main"
+    assert info["commits_behind"] == 0
+    assert info["up_to_date"] is True
+
+    # Upstream moves on: two commits the local branch has not merged.
+    other = cloned.parent / "other"
+    _git(
+        "clone", "-q", str(cloned.parent / "origin.git"), str(other), cwd=cloned.parent
+    )
+    for i in range(2):
+        (other / "f.txt").write_text(f"up{i}\n")
+        _git("commit", "-qam", f"upstream {i}", cwd=other)
+    _git("push", "-q", "origin", "main", cwd=other)
+
+    info = await updater.check_for_updates(repo_dir=str(cloned))
+    assert info["error"] is None
+    assert info["commits_behind"] == 2
+    assert "upstream 1" in info["commit_log"]
+    # Still nothing the engine could fast-forward.
+    assert info["up_to_date"] is True
+
+    facet = await components._repo_facet(str(cloned))
+    assert facet.error is None
+    assert facet.up_to_date is True
+    assert facet.local_only is True
+    assert facet.behind == 2
+    assert facet.available and facet.available.startswith("origin/main @ ")
+    assert "deploy/local" in facet.note and "2 commits" in facet.note
+
+
+@pytest.mark.asyncio
+async def test_a_local_branch_with_no_known_default_still_says_why(cloned):
     _git("checkout", "-q", "-b", "feat/mine", cwd=cloned)
+    _git("symbolic-ref", "-d", "refs/remotes/origin/HEAD", cwd=cloned)
 
     info = await updater.check_for_updates(repo_dir=str(cloned))
 
