@@ -371,8 +371,13 @@ def _liquid_entries(agent_slug: str | None, execution_mode: str) -> list[dict[st
 
     Opt-in per agent and never in a rehearsal: a dry run must not be able to
     reach an order tool of a venue whose paper/live mode lives server-side.
+    Only the modes ``danger.MOUNT_ENFORCED_MODES`` restricts count as a
+    rehearsal: a live loop seat (``execution_mode="loop"``) must keep the proxy,
+    or an unattended Agent has no Liquid tools at all.
     """
-    if not agent_slug or execution_mode:
+    from condor.runtime.danger import MOUNT_ENFORCED_MODES
+
+    if not agent_slug or execution_mode in MOUNT_ENFORCED_MODES:
         return []
     from condor.agents.agent import AgentStore
     from condor.liquid_oauth import token_path
