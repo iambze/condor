@@ -8,7 +8,8 @@ from mcp_servers.liquid import server as liquid
 def test_money_movement_and_paper_off_are_never_exposed():
     for n in ("reset_paper_account", "disable_paper_trading", "show_deposit",
               "withdraw_earn", "deposit_earn", "create_onramp_session",
-              "generate_deposit_address", "enable_automated_trading"):
+              "generate_deposit_address", "enable_automated_trading",
+              "update_leverage", "execute_orders_batch", "enable_trading"):
         assert n in liquid.BLOCKED
     assert "execute_order" in liquid.GUARDED and "close_position" in liquid.GUARDED
     assert not (liquid.GUARDED & liquid.BLOCKED)
