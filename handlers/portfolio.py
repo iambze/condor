@@ -131,6 +131,7 @@ async def _load_watch_only(server_name: str) -> list:
                 "name": r.name,
                 "symbol": r.symbol,
                 "balance": r.balance,
+                "staked": r.staked,
                 "usd": r.usd_value,
                 "error": r.error,
             }

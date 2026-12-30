@@ -165,8 +165,9 @@ async def _watch_only_connectors(server: str) -> list[ConnectorBalance]:
         records = get_config_manager().list_watch_only(server)
         if not records:
             return []
-        price_hint = await _server_btc_usd(server)
-        rows = await get_watch_only_service().balances(records, price_hint)
+        rows = await get_watch_only_service().balances(
+            records, await _server_usd_prices(server, records)
+        )
         out: list[ConnectorBalance] = []
         for r in rows:
             usd = r.usd_value
@@ -178,7 +179,8 @@ async def _watch_only_connectors(server: str) -> list[ConnectorBalance]:
                             BalanceItem(
                                 token=r.symbol,
                                 total=r.balance,
-                                available=r.balance,
+                                # staked coins are owned but not spendable
+                                available=max(r.balance - r.staked, 0.0),
                                 usd_value=usd,
                             )
                         ]
@@ -186,11 +188,7 @@ async def _watch_only_connectors(server: str) -> list[ConnectorBalance]:
                         else []
                     ),
                     total_usd=usd,
-                    note=(
-                        f"{r.used_addresses} used addresses"
-                        if r.used_addresses
-                        else None
-                    ),
+                    note=_watch_only_note(r),
                     watch_only=True,
                     network=r.network,
                     account_id=r.id,
@@ -203,16 +201,35 @@ async def _watch_only_connectors(server: str) -> list[ConnectorBalance]:
         return []
 
 
-async def _server_btc_usd(server: str) -> Optional[float]:
-    """BTC/USD from the server's own ticker pool when it is already warm."""
+def _watch_only_note(r) -> Optional[str]:
+    """``"14.5 SOL staked"`` / ``"4 used addresses"``, or ``None``."""
+    parts = []
+    if r.staked > 0:
+        parts.append(f"{r.staked:.4f}".rstrip("0").rstrip(".") + f" {r.symbol} staked")
+    if r.used_addresses:
+        parts.append(f"{r.used_addresses} used addresses")
+    return " · ".join(parts) or None
+
+
+async def _server_usd_prices(server: str, records: list[dict]) -> dict[str, float]:
+    """``{symbol: usd}`` from the server's own ticker pool when it is warm."""
+    from condor.watchonly.service import NETWORK_SYMBOL
+
     try:
         from condor.market_rates import get_price_pool
         from condor.rates import find_rate
 
         pool = await asyncio.wait_for(get_price_pool(server), 3.0)
-        return find_rate(pool, "BTC-USD") if pool else None
+        if not pool:
+            return {}
+        out = {}
+        for sym in {NETWORK_SYMBOL.get(r.get("network", "btc")) for r in records}:
+            price = find_rate(pool, f"{sym}-USD") if sym else None
+            if price:
+                out[sym] = price
+        return out
     except Exception:
-        return None
+        return {}
 
 
 @router.get(
