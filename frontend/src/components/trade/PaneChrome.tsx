@@ -61,14 +61,17 @@ export function PaneTabBar<K extends string>({
   trailing?: ReactNode;
 }) {
   return (
-    <div className="flex border-t border-[var(--color-border)] shrink-0">
+    // On a phone the five tabs do not fit at full width: they keep one line
+    // each and the strip scrolls sideways, instead of wrapping into two-line
+    // labels ("Open / orders (0)") of uneven height.
+    <div className="flex shrink-0 overflow-x-auto border-t border-[var(--color-border)] [scrollbar-width:none]">
       {tabs
         .filter((t) => !t.hidden)
         .map((t) => (
           <button
             key={t.key}
             onClick={() => onChange(t.key)}
-            className={`flex-1 px-3 py-1.5 text-[11px] font-medium transition-colors ${
+            className={`flex-1 shrink-0 whitespace-nowrap px-3 py-1.5 text-[11px] font-medium transition-colors max-md:py-2.5 ${
               active === t.key
                 ? "border-b-2 border-[var(--color-primary)] text-[var(--color-primary)]"
                 : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
