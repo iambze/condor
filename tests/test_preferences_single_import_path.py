@@ -20,11 +20,12 @@ from pathlib import Path
 import condor.preferences as preferences
 
 REPO = Path(__file__).resolve().parent.parent
-SKIP_DIRS = {".git", ".venv", "node_modules", "worktrees", "__pycache__"}
+SKIP_DIRS = {".git", ".venv", "node_modules", "worktrees", "__pycache__", ".condor"}
 
 
 def _source_files():
-    """Every Python file in the working tree, excluding vendored/nested trees."""
+    """Every Python file in the working tree, excluding vendored/nested trees
+    and .condor/ (runtime data: scripts written by agents, not project code)."""
     for path in REPO.rglob("*.py"):
         if SKIP_DIRS.isdisjoint(path.relative_to(REPO).parts):
             yield path
