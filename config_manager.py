@@ -138,6 +138,10 @@ CONFIG_SECTIONS: "dict[str, Callable[[ConfigManager], Any]]" = {
     # a section declared in two of the three was dropped on the next save,
     # twice (ARCH-177, CORR-244).
     "hub": lambda cm: {},
+    # Watch-only accounts (xpub / address), keyed by account id. A dict, not a
+    # list, so the cross-process three-way merge treats each account on its own.
+    # Public keys only; see condor/watchonly.
+    "watch_only": lambda cm: {},
     "version": lambda cm: cm.VERSION,
 }
 
@@ -1057,6 +1061,38 @@ class ConfigManager:
         section.update(changes)
         self._save_config()
         return dict(section)
+
+    # ── Watch-only accounts (condor/watchonly) ──
+    # Stored in config.yml, so the ``condor_secrets`` backup component already
+    # carries them (encrypted: an xpub reveals every address of the wallet).
+
+    def list_watch_only(self, server: Optional[str] = None) -> list[dict]:
+        """Watch-only account records, oldest first; ``server`` filters to one."""
+        section = self._data.get("watch_only")
+        if not isinstance(section, dict):
+            return []
+        rows = [dict(r) for r in section.values() if isinstance(r, dict)]
+        if server is not None:
+            rows = [r for r in rows if r.get("server") == server]
+        return sorted(rows, key=lambda r: (r.get("created", 0), r.get("id", "")))
+
+    def add_watch_only(self, record: dict) -> dict:
+        """Persist one account record (must carry a unique ``id``)."""
+        section = self._data.setdefault("watch_only", {})
+        if not isinstance(section, dict):
+            section = {}
+            self._data["watch_only"] = section
+        section[record["id"]] = dict(record)
+        self._save_config()
+        return dict(record)
+
+    def remove_watch_only(self, account_id: str) -> bool:
+        section = self._data.get("watch_only")
+        if not isinstance(section, dict) or account_id not in section:
+            return False
+        del section[account_id]
+        self._save_config()
+        return True
 
     def get_user(self, user_id: int) -> Optional[dict]:
         """Get user record."""

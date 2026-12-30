@@ -70,12 +70,38 @@ class ConnectorBalance(BaseModel):
     balances: list[BalanceItem]
     total_usd: float = 0.0
     note: str | None = None
+    # Watch-only account (Ledger xpub / address) rather than an exchange. All
+    # optional, so a client that predates them reads the connector as before.
+    watch_only: bool = False
+    network: str | None = None
+    account_id: str | None = None
+    #: Why the balance is missing or stale (explorer down, still scanning).
+    error: str | None = None
 
 
 class PortfolioResponse(BaseModel):
     server: str
     connectors: list[ConnectorBalance]
     total_usd: float = 0.0
+    #: Subtotal of the watch-only connectors, already inside ``total_usd``.
+    watch_only_usd: float = 0.0
+
+
+class WatchOnlyAccount(BaseModel):
+    """A watch-only account as the API exposes it: never the full xpub."""
+
+    id: str
+    name: str
+    network: str = "btc"
+    kind: str
+    fingerprint: str
+    server: str | None = None
+
+
+class AddWatchOnlyRequest(BaseModel):
+    name: str
+    network: str = "btc"
+    value: str  # xpub or address; validated, stored, never echoed back
 
 
 class PortfolioHistoryPoint(BaseModel):
