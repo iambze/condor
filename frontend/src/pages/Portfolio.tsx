@@ -10,6 +10,7 @@ import {
   Layers,
   ArrowUpRight,
   ArrowDownRight,
+  Trash2,
 } from "lucide-react";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -19,6 +20,8 @@ import { NoServerCard } from "@/components/NoServerCard";
 import { PeriodMenu } from "@/components/ui/PeriodMenu";
 import { OrdersTab } from "@/components/portfolio/OrdersTab";
 import { PositionsTab } from "@/components/portfolio/PositionsTab";
+import { WatchOnlyAddForm } from "@/components/portfolio/WatchOnlyAccounts";
+import { useDeleteWatchOnly } from "@/hooks/useDeleteWatchOnly";
 import { ClosedTradesTab } from "@/components/trade/ClosedTradesTab";
 import { OrderHistoryTab } from "@/components/trade/OrderHistoryTab";
 import { PaneTabBar, PaneToggleBar } from "@/components/trade/PaneChrome";
@@ -531,12 +534,15 @@ function ConnectorRow({
   totalPortfolio,
   convertFromUsd,
   currencySymbol,
+  onDeleteWatchOnly,
 }: {
   connector: ConnectorBalance;
   sort: BalanceSort;
   totalPortfolio: number;
   convertFromUsd: (val: number) => number;
   currencySymbol: string;
+  /** Given on a watch-only row: removes the account. */
+  onDeleteWatchOnly?: (id: string, name: string) => void;
 }) {
   const [expanded, setExpanded] = useState(true);
   const Chevron = expanded ? ChevronDown : ChevronRight;
@@ -555,13 +561,41 @@ function ConnectorRow({
             <span className="text-[10px] text-[var(--color-text-muted)]">
               {connector.balances.length} token{connector.balances.length !== 1 ? "s" : ""}
             </span>
-            {connector.note && (
+            {connector.watch_only ? (
               <span
-                title={connector.note}
+                title="Read-only: balance read from the public blockchain, not held on an exchange"
                 className="rounded bg-[var(--color-surface-hover)] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]"
               >
-                unified
+                Ledger / watch-only
               </span>
+            ) : (
+              connector.note && (
+                <span
+                  title={connector.note}
+                  className="rounded bg-[var(--color-surface-hover)] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]"
+                >
+                  unified
+                </span>
+              )
+            )}
+            {connector.watch_only && connector.error && (
+              <span title={connector.error} className="text-[10px] text-[var(--color-red)]">
+                {connector.balances.length > 0 ? "stale" : "unavailable"}
+              </span>
+            )}
+            {connector.watch_only && connector.account_id && onDeleteWatchOnly && (
+              <button
+                type="button"
+                aria-label={`Remove ${connector.connector}`}
+                title="Remove this account"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDeleteWatchOnly(connector.account_id!, connector.connector);
+                }}
+                className="ml-1 rounded p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-red)]"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
             )}
           </div>
         </td>
@@ -576,6 +610,13 @@ function ConnectorRow({
           </span>
         </td>
       </tr>
+      {expanded && connector.watch_only && connector.error && (
+        <tr className="border-b border-[var(--color-border)]">
+          <td colSpan={5} className="px-3 py-1.5 pl-9 text-[10px] italic text-[var(--color-red)]">
+            {connector.error}
+          </td>
+        </tr>
+      )}
       {expanded && connector.note && (
         <tr className="border-b border-[var(--color-border)]">
           <td colSpan={5} className="px-3 py-1.5 pl-9 text-[10px] italic text-[var(--color-text-muted)]">
@@ -1053,6 +1094,12 @@ const PORTFOLIO_TABS: readonly string[] = ["positions", "orders", "history", "cl
 export function Portfolio() {
   const { server } = useServer();
   const queryClient = useQueryClient();
+  const deleteWatchOnly = useDeleteWatchOnly(server ?? "");
+  const removeWatchOnly = (id: string, name: string) => {
+    if (window.confirm(`Remove ${name}? Only the watch-only entry is deleted; nothing happens to the funds.`)) {
+      deleteWatchOnly.mutate(id);
+    }
+  };
   // Tab and period are real addresses here (Bots.tsx idiom): a default clears
   // its param rather than writing it, so `/portfolio` stays the canonical URL
   // for Assets over the default period, and a reload keeps what was picked.
@@ -1459,10 +1506,26 @@ export function Portfolio() {
                     </thead>
                     <tbody>
                       {sortConnectors(connectors, balanceSort).map((c) => (
-                        <ConnectorRow key={c.connector} connector={c} sort={balanceSort} totalPortfolio={totalUsd} convertFromUsd={convertFromUsd} currencySymbol={currencySymbol} />
+                        <ConnectorRow
+                          key={c.account_id ?? c.connector}
+                          connector={c}
+                          sort={balanceSort}
+                          totalPortfolio={totalUsd}
+                          convertFromUsd={convertFromUsd}
+                          currencySymbol={currencySymbol}
+                          onDeleteWatchOnly={removeWatchOnly}
+                        />
                       ))}
                     </tbody>
                   </table>
+                )}
+                {/* The history chart above comes from the Hummingbot server's
+                    snapshots and never includes watch-only balances. */}
+                {server && <WatchOnlyAddForm server={server} />}
+                {deleteWatchOnly.isError && (
+                  <p role="alert" className="px-3 pb-2 text-[11px] text-[var(--color-red)]">
+                    {deleteWatchOnly.error instanceof Error ? deleteWatchOnly.error.message : "Could not remove the account"}
+                  </p>
                 )}
               </div>
 
