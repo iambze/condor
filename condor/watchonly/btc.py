@@ -9,9 +9,13 @@ extended *private* key, WIF key or seed phrase is refused up front
 
 The scan follows the usual wallet rule: on both the external (``0``) and the
 change (``1``) chain, query addresses until ``GAP_LIMIT`` consecutive unused
-ones follow the last used one. Explorers are public and rate limited, so the
-scan is polite: ``CONCURRENCY`` requests at a time, ``REQUEST_DELAY`` after
-each, ``RETRIES`` attempts with backoff, then the next explorer.
+ones follow the last used one. A whole window of addresses goes out in one
+batched request (:func:`fetch_multiaddr`, blockchain.info ``multiaddr``: the
+addresses, never the xpub). If that fails the window falls back to one request
+per address on the Esplora explorers, politely: ``CONCURRENCY`` requests at a
+time, ``REQUEST_DELAY`` after each, ``RETRIES`` attempts with backoff on
+429/5xx. An explorer that cannot be reached at all is skipped for ``DOWN_FOR``
+seconds instead of costing a full timeout on every address.
 
 The elliptic-curve code is a small pure-Python secp256k1 (point add/multiply
 only). It is slow compared with libsecp256k1 but an account needs only a few
@@ -25,6 +29,7 @@ import hashlib
 import hmac
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional
 
@@ -33,13 +38,43 @@ import aiohttp
 logger = logging.getLogger(__name__)
 
 SATS = 100_000_000
-EXPLORERS = ("https://mempool.space/api", "https://blockstream.info/api")
+EXPLORERS = (
+    "https://mempool.space/api",
+    "https://blockstream.info/api",
+    "https://mempool.emzy.de/api",
+)
+MULTIADDR_URL = "https://blockchain.info/multiaddr"
+MULTIADDR_CHUNK = 80  # addresses per batched request (keeps the URL short)
 GAP_LIMIT = 20
 CONCURRENCY = 3
 REQUEST_DELAY = 0.3  # seconds each worker waits after a request
 RETRIES = 3
 BACKOFF = 1.5  # seconds, times the attempt number
 REQUEST_TIMEOUT = 20.0
+CONNECT_TIMEOUT = 5.0
+PRICE_TIMEOUT = 1.5
+DOWN_FOR = 600.0  # seconds an unreachable explorer is skipped
+
+# host -> monotonic time until which it is skipped (unreachable: connect
+# failure or timeout). Shared by every scan in the process.
+_down_until: dict[str, float] = {}
+
+
+def _host(url: str) -> str:
+    return url.split("//")[1].split("/")[0]
+
+
+def _is_down(host: str) -> bool:
+    return _down_until.get(host, 0.0) > time.monotonic()
+
+
+def _mark_down(host: str) -> None:
+    _down_until[host] = time.monotonic() + DOWN_FOR
+
+
+def _timeout(total: float = REQUEST_TIMEOUT) -> aiohttp.ClientTimeout:
+    return aiohttp.ClientTimeout(total=total, connect=CONNECT_TIMEOUT)
+
 
 # ---------------------------------------------------------------- secp256k1 --
 _P = 2**256 - 2**32 - 977
@@ -276,6 +311,10 @@ def fingerprint(value: str) -> str:
 # ----------------------------------------------------------------- network --
 # (confirmed sats, unconfirmed sats, tx count, explorer host)
 FetchAddress = Callable[[str], Awaitable[tuple[int, int, int, str]]]
+# addresses -> ({address: (confirmed, unconfirmed, tx count)}, explorer host)
+FetchMany = Callable[
+    [list[str]], Awaitable[tuple[dict[str, tuple[int, int, int]], str]]
+]
 
 
 async def fetch_address_stats(
@@ -284,16 +323,19 @@ async def fetch_address_stats(
     """``(confirmed, unconfirmed, tx_count, explorer)`` for one address, or raise.
 
     Retries 429/5xx with backoff, then falls back to the next explorer. Other
-    4xx answers skip straight to the next explorer.
+    4xx answers skip straight to the next explorer. A network error or timeout
+    marks the explorer down (skipped for ``DOWN_FOR``) and moves on at once.
     """
     errors: list[str] = []
     for base in EXPLORERS:
-        host = base.split("//")[1].split("/")[0]
+        host = _host(base)
+        if _is_down(host):
+            errors.append(f"{host}: skipped (down)")
+            continue
         for attempt in range(RETRIES):
             try:
                 async with session.get(
-                    f"{base}/address/{address}",
-                    timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
+                    f"{base}/address/{address}", timeout=_timeout()
                 ) as resp:
                     if resp.status == 200:
                         data = await resp.json(content_type=None)
@@ -314,24 +356,89 @@ async def fetch_address_stats(
                         break
             except asyncio.CancelledError:
                 raise
-            except Exception as e:  # network, timeout, bad JSON
+            except (aiohttp.ClientConnectionError, asyncio.TimeoutError, OSError) as e:
+                errors.append(f"{host}: {type(e).__name__}")
+                _mark_down(host)
+                break
+            except Exception as e:  # bad JSON, unexpected payload
                 errors.append(f"{host}: {type(e).__name__}")
             await asyncio.sleep(BACKOFF * (attempt + 1))
     raise RuntimeError("; ".join(errors[-4:]) or "no explorer answered")
 
 
+async def fetch_multiaddr(
+    session: aiohttp.ClientSession, addresses: list[str]
+) -> tuple[dict[str, tuple[int, int, int]], str]:
+    """Stats for many addresses in batched requests, or raise.
+
+    blockchain.info ``multiaddr`` gives ``final_balance`` (mempool included)
+    per address, so the amount is reported as confirmed and unconfirmed is 0.
+    Any address missing from an answer makes the whole call fail, so the
+    caller can fall back rather than count a partial balance.
+    """
+    host = _host(MULTIADDR_URL)
+    if _is_down(host):
+        raise RuntimeError(f"{host}: skipped (down)")
+    out: dict[str, tuple[int, int, int]] = {}
+    for start in range(0, len(addresses), MULTIADDR_CHUNK):
+        chunk = addresses[start : start + MULTIADDR_CHUNK]
+        last = ""
+        for attempt in range(RETRIES):
+            try:
+                async with session.get(
+                    MULTIADDR_URL,
+                    params={"active": "|".join(chunk), "n": "0"},
+                    timeout=_timeout(),
+                ) as resp:
+                    if resp.status == 200:
+                        data = await resp.json(content_type=None)
+                        got = {
+                            str(a["address"]): (
+                                int(a.get("final_balance", 0)),
+                                0,
+                                int(a.get("n_tx", 0)),
+                            )
+                            for a in (data or {}).get("addresses") or []
+                        }
+                        if any(a not in got for a in chunk):
+                            raise RuntimeError(f"{host}: incomplete answer")
+                        out.update(got)
+                        break
+                    last = f"{host}: HTTP {resp.status}"
+                    if resp.status != 429 and resp.status < 500:
+                        raise RuntimeError(last)
+            except asyncio.CancelledError:
+                raise
+            except (aiohttp.ClientConnectionError, asyncio.TimeoutError, OSError) as e:
+                _mark_down(host)
+                raise RuntimeError(f"{host}: {type(e).__name__}") from None
+            await asyncio.sleep(BACKOFF * (attempt + 1))
+        else:
+            raise RuntimeError(last or f"{host}: no answer")
+    return out, host
+
+
 async def fetch_btc_usd(session: aiohttp.ClientSession) -> Optional[float]:
     """BTC/USD from mempool.space, or ``None``."""
+    host = _host(EXPLORERS[0])
+    if _is_down(host):
+        return None
     try:
+        # Short: the caller gives a price 3 s in total, and a failure here must
+        # land (and mark mempool.space down) before that, not be cancelled.
         async with session.get(
             f"{EXPLORERS[0]}/v1/prices",
-            timeout=aiohttp.ClientTimeout(total=15),
+            timeout=aiohttp.ClientTimeout(total=PRICE_TIMEOUT, connect=PRICE_TIMEOUT),
         ) as resp:
             data = await resp.json(content_type=None)
         p = float(data.get("USD") or 0)
         return p if p > 0 else None
     except asyncio.CancelledError:
         raise
+    except (aiohttp.ClientConnectionError, asyncio.TimeoutError, OSError) as e:
+        _mark_down(host)
+        logger.info("mempool.space price failed: %s", type(e).__name__)
+        return None
     except Exception as e:
         logger.info("mempool.space price failed: %s", type(e).__name__)
         return None
@@ -373,25 +480,51 @@ class ScanResult:
 
 
 async def scan_xpub(
-    deriver: XpubDeriver, fetch: FetchAddress, state: Optional[ScanState] = None
+    deriver: XpubDeriver,
+    fetch: FetchAddress,
+    state: Optional[ScanState] = None,
+    fetch_many: Optional[FetchMany] = None,
 ) -> ScanResult:
     """Scan both chains with a gap limit.
 
     First scan walks from index 0 until ``GAP_LIMIT`` consecutive unused
     addresses; later scans (same ``state``) re-query only known-used addresses
     plus the next window. ``state`` is updated only when the scan succeeds.
+
+    Each window goes to ``fetch_many`` in one batch when given; if that fails
+    once, the rest of the scan uses ``fetch`` (one address per request).
     """
     state = state if state is not None else ScanState()
     sem = asyncio.Semaphore(CONCURRENCY)
     sources: set[str] = set()
+    batched = {"on": fetch_many is not None}
 
-    async def q(chain: int, idx: int):
-        addr = deriver.address(chain, idx)
+    async def q(addr: str):
         async with sem:
             res = await fetch(addr)
             await asyncio.sleep(REQUEST_DELAY)
         sources.add(res[3])
-        return idx, tuple(res[:3])
+        return tuple(res[:3])
+
+    async def lookup(chain: int, idxs: list[int]) -> list[tuple[int, tuple]]:
+        if not idxs:
+            return []
+        # Derivation is pure Python (~10 ms an address): keep it off the loop.
+        addrs = await asyncio.to_thread(
+            lambda: [deriver.address(chain, i) for i in idxs]
+        )
+        if batched["on"]:
+            try:
+                got, host = await fetch_many(addrs)
+                sources.add(host)
+                return [(i, got[a]) for i, a in zip(idxs, addrs)]
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.info("batched lookup failed, per address: %s", e)
+                batched["on"] = False
+        vals = await asyncio.gather(*(q(a) for a in addrs))
+        return list(zip(idxs, vals))
 
     new_chains: dict = {}
     for chain in (0, 1):
@@ -399,7 +532,7 @@ async def scan_xpub(
         info: dict = {}
         highest = -1
         known = [i for i, v in old["info"].items() if v[2] > 0]
-        for idx, v in await asyncio.gather(*(q(chain, i) for i in known)):
+        for idx, v in await lookup(chain, known):
             info[idx] = v
             if v[2] > 0:
                 highest = max(highest, idx)
@@ -410,7 +543,7 @@ async def scan_xpub(
             batch = batch[:GAP_LIMIT]
             if not batch:
                 break
-            for idx, v in await asyncio.gather(*(q(chain, i) for i in batch)):
+            for idx, v in await lookup(chain, batch):
                 info[idx] = v
                 if v[2] > 0:
                     highest = max(highest, idx)
