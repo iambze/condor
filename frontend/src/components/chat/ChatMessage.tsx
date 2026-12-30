@@ -135,9 +135,14 @@ function markdownComponents(live: boolean): Components {
     },
     table({ node, children, ...props }) {
       return (
-        <table {...props} data-num-cols={numericColumns(node)}>
-          {children}
-        </table>
+        // In a box of its own that scrolls sideways: a table wider than the
+        // column (a phone, a narrow pane) used to widen the whole transcript,
+        // which then grew a horizontal scrollbar beside the vertical one.
+        <div className="chat-table-wrap">
+          <table {...props} data-num-cols={numericColumns(node)}>
+            {children}
+          </table>
+        </div>
       );
     },
   };
