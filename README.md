@@ -218,7 +218,11 @@ condor/
 - **Watch-only accounts (Ledger)** - Bitcoin balances read from a BIP84 `xpub` (or one `bc1q` address) show next to
   the exchanges, counted in the total and labelled "Ledger / watch-only". Add or remove them in web Settings →
   Keys and Wallets (not from Telegram: an xpub pasted into a chat stays in its history); `/portfolio` shows them read-only.
-  Public data only (mempool.space, falling back to blockstream.info); private keys and seed phrases are refused.
+  Public data only (one batched blockchain.info lookup, falling back to mempool.space and blockstream.info per
+  address); private keys and seed phrases are refused. Balances are refreshed at most every 30 minutes.
+  Privacy: set `WATCH_ONLY_TOR_PROXY=socks5://127.0.0.1:9050` (a local Tor) and every lookup that carries an address
+  goes through Tor, on a fresh circuit per scan, with no batch and no clear-net fallback. Explorers then no longer see
+  the server's IP.
   Accounts are stored in `config.yml` (so the encrypted config backup carries them) and the API only ever returns a
   short fingerprint of the key. Known limitation: the portfolio history chart comes from the Hummingbot server's own
   snapshots, so it does not include watch-only balances.
