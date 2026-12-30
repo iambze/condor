@@ -56,7 +56,6 @@ declare global {
 let container: HTMLDivElement;
 let root: Root;
 
-const XPUB = "xpub6DSRVQSEg7Qj3xp4dwn1cLCYzmrWgfdGfnzGwoV3TaYbztRRU57hvGiaHuKcx3vZQ7Fof";
 
 const PORTFOLIO = {
   server: "s1",
@@ -101,27 +100,6 @@ async function render() {
     );
   });
   await settle();
-}
-
-function button(label: string): HTMLButtonElement {
-  const b = [...container.querySelectorAll("button")].find((x) => x.textContent?.trim() === label);
-  if (!b) throw new Error(`no "${label}" button`);
-  return b as HTMLButtonElement;
-}
-
-async function type(label: string, value: string) {
-  const input = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
-
-async function click(el: HTMLElement) {
-  await act(async () => {
-    el.click();
-    await new Promise((r) => setTimeout(r, 0));
-  });
 }
 
 beforeEach(() => {
