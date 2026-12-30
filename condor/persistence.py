@@ -39,6 +39,7 @@ EPHEMERAL_KEYS = frozenset(
         "token_cache",
         # Portfolio snapshots (large data, rebuilt on /portfolio)
         "portfolio_balances",
+        "portfolio_watch_only",
         "portfolio_accounts_distribution",
         "portfolio_changes_24h",
         "portfolio_pnl_indicators",
