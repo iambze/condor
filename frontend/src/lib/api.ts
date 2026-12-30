@@ -704,12 +704,30 @@ export interface ConnectorBalance {
   balances: BalanceItem[];
   total_usd: number;
   note?: string | null;
+  /** A Ledger / watch-only account rather than an exchange. */
+  watch_only?: boolean;
+  network?: string | null;
+  account_id?: string | null;
+  /** Why a watch-only balance is missing or stale (explorer down, still scanning). */
+  error?: string | null;
 }
 
 export interface PortfolioResponse {
   server: string;
   connectors: ConnectorBalance[];
   total_usd: number;
+  /** Subtotal of the watch-only connectors, already inside `total_usd`. */
+  watch_only_usd?: number;
+}
+
+/** A watch-only account as the API shows it: a fingerprint, never the full xpub. */
+export interface WatchOnlyAccount {
+  id: string;
+  name: string;
+  network: string;
+  kind: "xpub" | "address";
+  fingerprint: string;
+  server?: string | null;
 }
 
 export interface PortfolioHistoryPoint {
@@ -3441,6 +3459,19 @@ export const api = {
   getPortfolio: (server: string, refresh = false) =>
     apiFetch<PortfolioResponse>(
       `/api/v1/servers/${encodeURIComponent(server)}/portfolio${refresh ? "?refresh=true" : ""}`,
+    ),
+
+  /** Watch-only accounts. `value` is sent once and never comes back. */
+  addWatchOnlyAccount: (server: string, body: { name: string; network: "btc"; value: string }) =>
+    apiFetch<WatchOnlyAccount>(`/api/v1/servers/${encodeURIComponent(server)}/watch-only`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  deleteWatchOnlyAccount: (server: string, id: string) =>
+    apiFetch<{ ok: boolean }>(
+      `/api/v1/servers/${encodeURIComponent(server)}/watch-only/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
     ),
 
   /** `end` (unix seconds) scrolls the window back in time; omitted = ends now. */
