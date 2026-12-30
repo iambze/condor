@@ -625,7 +625,11 @@ export function PerfBrowser({
   // screens cannot report the same fold in two currencies.
   const cv = useMemo(() => quoteConverter(convert), [convert]);
   const queryClient = useQueryClient();
-  const [isCompact, setIsCompact] = useState(false);
+  // Folded on a phone: the 288px scope column left the report beside it a
+  // sliver of a 390px screen. Still one tap to open; a desktop starts open.
+  const [isCompact, setIsCompact] = useState(
+    () => typeof window !== "undefined" && window.matchMedia?.("(max-width: 767px)").matches === true,
+  );
   // One right-hand slot, three occupants. Config and logs used to be able to
   // fight for the same 380px column; as one value only one can win, and a
   // drawer the scope stops supporting simply stops being drawn (see

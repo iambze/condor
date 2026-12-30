@@ -62,6 +62,22 @@ function apply({ theme, colorblind, ambiance }: State) {
   else root.removeAttribute("data-colorblind");
   if (ambiance !== "condor") root.setAttribute("data-ambiance", ambiance);
   else root.removeAttribute("data-ambiance");
+  syncThemeColor();
+}
+
+/**
+ * Tint the phone's browser chrome / status bar to the top bar's colour, so on
+ * an iPhone the page and Safari read as one surface in either theme. Read from
+ * the resolved CSS variable rather than duplicated here, so a palette change in
+ * index.css carries over on its own.
+ */
+function syncThemeColor() {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (!meta) return;
+  const surface = getComputedStyle(document.documentElement)
+    .getPropertyValue("--color-surface")
+    .trim();
+  if (surface) meta.content = surface;
 }
 
 function set(next: State) {
