@@ -145,7 +145,7 @@ export function AgentScopeHeader({
 
   return (
     <div className="min-w-0">
-      <h2 className="flex items-center gap-2 text-sm font-semibold">
+      <h2 className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold">
         <Bot
           className="h-3.5 w-3.5 shrink-0"
           style={bucket ? undefined : { color: agentColor(runKey) }}
