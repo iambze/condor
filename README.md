@@ -216,8 +216,8 @@ condor/
 - **Dashboard** - Combined chart with value history, token distribution, account breakdown
 - **Settings** - Configure time period (1d, 3d, 7d, 14d, 30d)
 - **Watch-only accounts (Ledger)** - Bitcoin balances read from a BIP84 `xpub` (or one `bc1q` address) show next to
-  the exchanges, counted in the total and labelled "Ledger / watch-only". Add or remove them on the web Portfolio
-  page (not from Telegram: an xpub pasted into a chat stays in its history); `/portfolio` shows them read-only.
+  the exchanges, counted in the total and labelled "Ledger / watch-only". Add or remove them in web Settings →
+  Keys and Wallets (not from Telegram: an xpub pasted into a chat stays in its history); `/portfolio` shows them read-only.
   Public data only (mempool.space, falling back to blockstream.info); private keys and seed phrases are refused.
   Accounts are stored in `config.yml` (so the encrypted config backup carries them) and the API only ever returns a
   short fingerprint of the key. Known limitation: the portfolio history chart comes from the Hummingbot server's own
