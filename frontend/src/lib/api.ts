@@ -3465,7 +3465,7 @@ export const api = {
   listWatchOnlyAccounts: (server: string) =>
     apiFetch<WatchOnlyAccount[]>(`/api/v1/servers/${encodeURIComponent(server)}/watch-only`),
 
-  addWatchOnlyAccount: (server: string, body: { name: string; network: "btc"; value: string }) =>
+  addWatchOnlyAccount: (server: string, body: { name: string; network: "btc" | "sol" | "eth"; value: string }) =>
     apiFetch<WatchOnlyAccount>(`/api/v1/servers/${encodeURIComponent(server)}/watch-only`, {
       method: "POST",
       body: JSON.stringify(body),

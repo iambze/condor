@@ -109,19 +109,43 @@ export function WatchOnlySettings({ server }: { server: string }) {
 /**
  * Add a watch-only (Ledger) account to a server.
  *
- * Bitcoin only for now: the account is a BIP84 xpub or one bc1q address. The
- * full value is sent once and never comes back (the API returns a fingerprint),
+ * Bitcoin (BIP84 xpub or one bc1q address), Solana (an address: liquid SOL plus
+ * native stake) or Ethereum (an address: native ETH on mainnet). The full value is sent once and never comes back (the API returns a fingerprint),
  * and nothing here keeps it after the request. The server refuses private keys
  * and seed phrases; the hint below says the same before anyone pastes one.
  */
+const NETWORKS = {
+  btc: {
+    label: "BTC",
+    field: "xpub or address",
+    placeholder: "xpub… or bc1q…",
+    hint: "Watch-only Bitcoin account (BIP84 xpub or bc1q address).",
+  },
+  sol: {
+    label: "SOL",
+    field: "Solana address",
+    placeholder: "Solana address (base58)",
+    hint: "Watch-only Solana address: liquid SOL plus native stake accounts. SPL tokens are not counted yet.",
+  },
+  eth: {
+    label: "ETH",
+    field: "Ethereum address",
+    placeholder: "0x…",
+    hint: "Watch-only Ethereum address: native ETH on mainnet. Tokens and other chains are not counted yet.",
+  },
+} as const;
+type Network = keyof typeof NETWORKS;
+
 export function WatchOnlyAddForm({ server }: { server: string }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
+  const [network, setNetwork] = useState<Network>("btc");
+  const net = NETWORKS[network];
 
   const add = useMutation({
-    mutationFn: () => api.addWatchOnlyAccount(server, { name: name.trim(), network: "btc", value: value.trim() }),
+    mutationFn: () => api.addWatchOnlyAccount(server, { name: name.trim(), network, value: value.trim() }),
     onSuccess: async () => {
       setName("");
       setValue("");
@@ -157,8 +181,7 @@ export function WatchOnlyAddForm({ server }: { server: string }) {
   return (
     <form onSubmit={submit} className="mt-2 space-y-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-3" aria-label="Add watch-only account">
       <p className="text-[10px] text-[var(--color-text-muted)]">
-        Watch-only Bitcoin account (BIP84 xpub or bc1q address). Public data only: never enter a private key or seed
-        phrase.
+        {net.hint} Public data only: never enter a private key or seed phrase.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <input
@@ -169,14 +192,26 @@ export function WatchOnlyAddForm({ server }: { server: string }) {
           maxLength={40}
           className="w-44 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-[11px]"
         />
-        <span className="rounded bg-[var(--color-surface-hover)] px-1.5 py-1 text-[10px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]">
-          BTC
-        </span>
+        <select
+          aria-label="Network"
+          value={network}
+          onChange={(e) => {
+            setNetwork(e.target.value as Network);
+            add.reset();
+          }}
+          className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-1 text-[11px] font-medium"
+        >
+          {(Object.keys(NETWORKS) as Network[]).map((n) => (
+            <option key={n} value={n}>
+              {NETWORKS[n].label}
+            </option>
+          ))}
+        </select>
         <input
-          aria-label="xpub or address"
+          aria-label={net.field}
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          placeholder="xpub… or bc1q…"
+          placeholder={net.placeholder}
           autoComplete="off"
           spellCheck={false}
           className="min-w-[16rem] flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 font-mono text-[11px]"
