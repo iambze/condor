@@ -28,9 +28,9 @@ from condor.liquid_oauth import MCP_URL, get_access_token
 
 # Tools that open, change or close exposure: only allowed while paper is ON.
 GUARDED = {
-    "execute_order", "execute_orders_batch", "close_position", "close_positions_batch",
+    "execute_order", "close_position", "close_positions_batch",
     "execute_tpsl", "modify_position", "set_trailing_stop", "remove_trailing_stop",
-    "update_leverage", "cancel_order", "execute_prediction_order",
+    "cancel_order", "execute_prediction_order",
     "close_prediction_position", "cancel_prediction_order",
 }
 # Never exposed: money movement, and switching paper off / wiping it.
@@ -38,6 +38,11 @@ BLOCKED = {
     "disable_paper_trading", "reset_paper_account", "show_deposit",
     "generate_deposit_address", "create_onramp_session", "deposit_earn",
     "withdraw_earn", "enable_automated_trading", "disable_automated_trading",
+    # The account is shared with another strategy: leverage is account- and
+    # pair-wide (re-prices positions we did not open), a batch bypasses the
+    # one-order-at-a-time ownership checks, and enable_trading may switch the
+    # connection towards live.
+    "update_leverage", "execute_orders_batch", "enable_trading",
 }
 INTERNAL_PREFIX = "_"
 
