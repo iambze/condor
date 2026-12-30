@@ -834,9 +834,11 @@ def format_portfolio_overview(
             if w.get("error") and not w.get("balance"):
                 message += f"  🔒 *{name}* \\- _unavailable_\n"
                 continue
-            amount = escape_markdown_v2(
-                f"{float(w.get('balance') or 0):.8f} {w.get('symbol') or 'BTC'}"
-            )
+            symbol = w.get("symbol") or "BTC"
+            amount = f"{float(w.get('balance') or 0):.8f} {symbol}"
+            if float(w.get("staked") or 0) > 0:
+                amount += f", {float(w['staked']):.4f} staked"
+            amount = escape_markdown_v2(amount)
             usd = escape_markdown_v2(format_number(float(w.get("usd") or 0)))
             stale = " _\\(stale\\)_" if w.get("error") else ""
             message += f"  🔒 *{name}* \\- `{usd}` \\({amount}\\){stale}\n"
