@@ -1,0 +1,427 @@
+"""Bitcoin watch-only balances: BIP84 derivation from an xpub, and an explorer scan.
+
+Public data only. An account is an extended *public* key (``xpub``, or the
+SLIP-132 ``zpub`` spelling of the same native-segwit key) or one bare ``bc1q``
+address. Child addresses come from public (non-hardened) child key derivation,
+so no private key can ever be derived, stored or leaked from here, and any
+extended *private* key, WIF key or seed phrase is refused up front
+(:func:`parse_account`).
+
+The scan follows the usual wallet rule: on both the external (``0``) and the
+change (``1``) chain, query addresses until ``GAP_LIMIT`` consecutive unused
+ones follow the last used one. Explorers are public and rate limited, so the
+scan is polite: ``CONCURRENCY`` requests at a time, ``REQUEST_DELAY`` after
+each, ``RETRIES`` attempts with backoff, then the next explorer.
+
+The elliptic-curve code is a small pure-Python secp256k1 (point add/multiply
+only). It is slow compared with libsecp256k1 but an account needs only a few
+dozen derivations, and each deriver caches the addresses it has computed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import logging
+import re
+from dataclasses import dataclass, field
+from typing import Awaitable, Callable, Optional
+
+import aiohttp
+
+logger = logging.getLogger(__name__)
+
+SATS = 100_000_000
+EXPLORERS = ("https://mempool.space/api", "https://blockstream.info/api")
+GAP_LIMIT = 20
+CONCURRENCY = 3
+REQUEST_DELAY = 0.3  # seconds each worker waits after a request
+RETRIES = 3
+BACKOFF = 1.5  # seconds, times the attempt number
+REQUEST_TIMEOUT = 20.0
+
+# ---------------------------------------------------------------- secp256k1 --
+_P = 2**256 - 2**32 - 977
+_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+_G = (
+    0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798,
+    0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8,
+)
+_B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+_B32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+
+# Mainnet extended *public* key versions that carry a native-segwit (BIP84)
+# account: plain xpub (what Ledger Live exports) and SLIP-132 zpub.
+_XPUB_VERSIONS = {bytes.fromhex("0488b21e"): "xpub", bytes.fromhex("04b24746"): "zpub"}
+
+
+def _padd(a, b):
+    if a is None:
+        return b
+    if b is None:
+        return a
+    if a[0] == b[0]:
+        if (a[1] + b[1]) % _P == 0:
+            return None
+        lam = 3 * a[0] * a[0] * pow(2 * a[1], -1, _P) % _P
+    else:
+        lam = (b[1] - a[1]) * pow(b[0] - a[0], -1, _P) % _P
+    x = (lam * lam - a[0] - b[0]) % _P
+    return x, (lam * (a[0] - x) - a[1]) % _P
+
+
+def _pmul(k, pt):
+    r = None
+    while k:
+        if k & 1:
+            r = _padd(r, pt)
+        pt = _padd(pt, pt)
+        k >>= 1
+    return r
+
+
+def _decompress(pub: bytes):
+    if len(pub) != 33 or pub[0] not in (2, 3):
+        raise ValueError("invalid compressed public key")
+    x = int.from_bytes(pub[1:], "big")
+    y = pow((x**3 + 7) % _P, (_P + 1) // 4, _P)
+    if (y * y - x**3 - 7) % _P:
+        raise ValueError("public key not on curve")
+    if (y & 1) != (pub[0] & 1):
+        y = _P - y
+    return x, y
+
+
+def _compress(pt) -> bytes:
+    return bytes([2 + (pt[1] & 1)]) + pt[0].to_bytes(32, "big")
+
+
+def _b58check_decode(s: str) -> bytes:
+    n = 0
+    for ch in s:
+        i = _B58.find(ch)
+        if i < 0:
+            raise ValueError("not base58")
+        n = n * 58 + i
+    raw = n.to_bytes(max(1, (n.bit_length() + 7) // 8), "big")
+    raw = b"\x00" * (len(s) - len(s.lstrip("1"))) + raw.lstrip(b"\x00")
+    data, chk = raw[:-4], raw[-4:]
+    if hashlib.sha256(hashlib.sha256(data).digest()).digest()[:4] != chk:
+        raise ValueError("bad checksum")
+    return data
+
+
+def _parse_xpub(xpub: str):
+    data = _b58check_decode(xpub.strip())
+    if len(data) != 78:
+        raise ValueError("extended key must decode to 78 bytes")
+    if data[:4] not in _XPUB_VERSIONS:
+        raise ValueError("expected a mainnet 'xpub' (or 'zpub') extended public key")
+    return _decompress(data[45:78]), data[13:45]
+
+
+def _ckd_pub(point, chain_code: bytes, index: int):
+    """BIP32 public child key derivation (non-hardened only)."""
+    if index >= 0x80000000:
+        raise ValueError("hardened derivation is impossible from an xpub")
+    i = hmac.new(
+        chain_code, _compress(point) + index.to_bytes(4, "big"), hashlib.sha512
+    ).digest()
+    il = int.from_bytes(i[:32], "big")
+    if il >= _N:
+        raise ValueError("invalid child (IL >= n)")
+    child = _padd(_pmul(il, _G), point)
+    if child is None:
+        raise ValueError("invalid child (infinity)")
+    return child, i[32:]
+
+
+def _hash160(b: bytes) -> bytes:
+    return hashlib.new("ripemd160", hashlib.sha256(b).digest()).digest()
+
+
+# ------------------------------------------------------------------ bech32 --
+def _bech32_polymod(values) -> int:
+    gen = [0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3]
+    chk = 1
+    for v in values:
+        top = chk >> 25
+        chk = (chk & 0x1FFFFFF) << 5 ^ v
+        for i in range(5):
+            chk ^= gen[i] if (top >> i) & 1 else 0
+    return chk
+
+
+def _hrp_expand(hrp: str) -> list[int]:
+    return [ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp]
+
+
+def _segwit_address(hrp: str, witver: int, prog: bytes) -> str:
+    acc, bits, data = 0, 0, []
+    for byte in prog:
+        acc = (acc << 8) | byte
+        bits += 8
+        while bits >= 5:
+            bits -= 5
+            data.append((acc >> bits) & 31)
+    if bits:
+        data.append((acc << (5 - bits)) & 31)
+    data = [witver] + data
+    const = 1 if witver == 0 else 0x2BC830A3
+    pm = _bech32_polymod(_hrp_expand(hrp) + data + [0] * 6) ^ const
+    chk = [(pm >> 5 * (5 - i)) & 31 for i in range(6)]
+    return hrp + "1" + "".join(_B32[d] for d in data + chk)
+
+
+def _is_valid_p2wpkh(address: str) -> bool:
+    """True for a well-formed mainnet ``bc1q`` P2WPKH address (checksum checked)."""
+    if len(address) != 42 or address != address.lower():
+        return False
+    if not address.startswith("bc1q"):
+        return False
+    try:
+        data = [_B32.index(c) for c in address[3:]]
+    except ValueError:
+        return False
+    return _bech32_polymod(_hrp_expand("bc") + data) == 1
+
+
+# ---------------------------------------------------------------- deriving --
+class XpubDeriver:
+    """Native-segwit addresses for chain 0 (external) / 1 (change) of an account xpub."""
+
+    def __init__(self, xpub: str):
+        self.account = _parse_xpub(xpub)
+        self._chains: dict = {}
+        self._addrs: dict = {}
+
+    def address(self, chain: int, index: int) -> str:
+        if chain not in (0, 1):
+            raise ValueError("chain must be 0 (external) or 1 (change)")
+        key = (chain, index)
+        if key not in self._addrs:
+            if chain not in self._chains:
+                self._chains[chain] = _ckd_pub(*self.account, chain)
+            pt, _ = _ckd_pub(*self._chains[chain], index)
+            self._addrs[key] = _segwit_address("bc", 0, _hash160(_compress(pt)))
+        return self._addrs[key]
+
+
+# -------------------------------------------------------------- validation --
+class InvalidAccount(ValueError):
+    """The value is not a usable watch-only account. ``str(e)`` is safe to show."""
+
+
+_PRIVATE_PREFIXES = (
+    "xprv", "yprv", "zprv", "tprv", "uprv", "vprv", "Yprv", "Zprv", "Uprv", "Vprv",
+)  # fmt: skip
+_UNSUPPORTED_PUBLIC = {
+    "ypub": "ypub (BIP49 P2SH-segwit) is not supported: use the native segwit (BIP84) xpub",
+    "Ypub": "multisig keys are not supported",
+    "Zpub": "multisig keys are not supported",
+    "tpub": "testnet keys are not supported",
+    "upub": "testnet keys are not supported",
+    "vpub": "testnet keys are not supported",
+}
+_PRIVATE_MSG = (
+    "That looks like a private key or seed. Never enter one here: "
+    "use the account's public key (xpub) or an address"
+)
+
+
+def parse_account(value: str) -> tuple[str, str]:
+    """Validate a user-supplied account value. Returns ``(kind, normalized)``.
+
+    ``kind`` is ``"xpub"`` or ``"address"``. Raises :class:`InvalidAccount`
+    with a message that never echoes the input back (it may be a secret).
+    """
+    v = (value or "").strip()
+    if not v:
+        raise InvalidAccount("Enter an xpub or a bc1q address")
+    if re.search(r"\s", v):
+        # A recovery phrase is words separated by spaces.
+        raise InvalidAccount(_PRIVATE_MSG)
+    if v.startswith(_PRIVATE_PREFIXES):
+        raise InvalidAccount(_PRIVATE_MSG)
+    if re.fullmatch(r"(0x)?[0-9a-fA-F]{64}", v):
+        raise InvalidAccount(_PRIVATE_MSG)  # raw hex private key
+    if re.fullmatch(r"[5KL][1-9A-HJ-NP-Za-km-z]{50,51}", v):
+        raise InvalidAccount(_PRIVATE_MSG)  # WIF private key
+    if v.lower().startswith("bc1"):
+        norm = v.lower()
+        if not _is_valid_p2wpkh(norm):
+            raise InvalidAccount(
+                "Not a valid native segwit bitcoin address (bc1q…, 42 characters)"
+            )
+        return "address", norm
+    prefix = v[:4]
+    if prefix in _UNSUPPORTED_PUBLIC:
+        raise InvalidAccount(_UNSUPPORTED_PUBLIC[prefix])
+    if prefix in ("xpub", "zpub"):
+        try:
+            XpubDeriver(v)
+        except Exception:
+            raise InvalidAccount("Not a valid xpub (bad checksum or key)") from None
+        return "xpub", v
+    raise InvalidAccount("Enter a BIP84 xpub or a bc1q address")
+
+
+def fingerprint(value: str) -> str:
+    """Short label for logs and API responses: first 8 and last 4 characters."""
+    v = value or ""
+    return f"{v[:8]}…{v[-4:]}" if len(v) > 16 else v[:4] + "…"
+
+
+# ----------------------------------------------------------------- network --
+# (confirmed sats, unconfirmed sats, tx count, explorer host)
+FetchAddress = Callable[[str], Awaitable[tuple[int, int, int, str]]]
+
+
+async def fetch_address_stats(
+    session: aiohttp.ClientSession, address: str
+) -> tuple[int, int, int, str]:
+    """``(confirmed, unconfirmed, tx_count, explorer)`` for one address, or raise.
+
+    Retries 429/5xx with backoff, then falls back to the next explorer. Other
+    4xx answers skip straight to the next explorer.
+    """
+    errors: list[str] = []
+    for base in EXPLORERS:
+        host = base.split("//")[1].split("/")[0]
+        for attempt in range(RETRIES):
+            try:
+                async with session.get(
+                    f"{base}/address/{address}",
+                    timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
+                ) as resp:
+                    if resp.status == 200:
+                        data = await resp.json(content_type=None)
+                        chain = data.get("chain_stats") or {}
+                        mem = data.get("mempool_stats") or {}
+                        confirmed = int(chain.get("funded_txo_sum", 0)) - int(
+                            chain.get("spent_txo_sum", 0)
+                        )
+                        unconfirmed = int(mem.get("funded_txo_sum", 0)) - int(
+                            mem.get("spent_txo_sum", 0)
+                        )
+                        txs = int(chain.get("tx_count", 0)) + int(
+                            mem.get("tx_count", 0)
+                        )
+                        return confirmed, unconfirmed, txs, host
+                    errors.append(f"{host}: HTTP {resp.status}")
+                    if resp.status != 429 and resp.status < 500:
+                        break
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # network, timeout, bad JSON
+                errors.append(f"{host}: {type(e).__name__}")
+            await asyncio.sleep(BACKOFF * (attempt + 1))
+    raise RuntimeError("; ".join(errors[-4:]) or "no explorer answered")
+
+
+async def fetch_btc_usd(session: aiohttp.ClientSession) -> Optional[float]:
+    """BTC/USD from mempool.space, or ``None``."""
+    try:
+        async with session.get(
+            f"{EXPLORERS[0]}/v1/prices",
+            timeout=aiohttp.ClientTimeout(total=15),
+        ) as resp:
+            data = await resp.json(content_type=None)
+        p = float(data.get("USD") or 0)
+        return p if p > 0 else None
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.info("mempool.space price failed: %s", type(e).__name__)
+        return None
+
+
+# -------------------------------------------------------------------- scan --
+@dataclass
+class ScanState:
+    """Used-address cache between scans of one account (in memory)."""
+
+    # chain -> {"info": {index: (confirmed, unconfirmed, txs)}, "highest": int}
+    chains: dict = field(default_factory=dict)
+
+
+@dataclass
+class ScanResult:
+    confirmed: int = 0
+    unconfirmed: int = 0
+    used: int = 0
+    txs: int = 0
+    sources: list[str] = field(default_factory=list)
+
+    @property
+    def total_sats(self) -> int:
+        return self.confirmed + self.unconfirmed
+
+    @property
+    def total_btc(self) -> float:
+        return self.total_sats / SATS
+
+
+async def scan_xpub(
+    deriver: XpubDeriver, fetch: FetchAddress, state: Optional[ScanState] = None
+) -> ScanResult:
+    """Scan both chains with a gap limit.
+
+    First scan walks from index 0 until ``GAP_LIMIT`` consecutive unused
+    addresses; later scans (same ``state``) re-query only known-used addresses
+    plus the next window. ``state`` is updated only when the scan succeeds.
+    """
+    state = state if state is not None else ScanState()
+    sem = asyncio.Semaphore(CONCURRENCY)
+    sources: set[str] = set()
+
+    async def q(chain: int, idx: int):
+        addr = deriver.address(chain, idx)
+        async with sem:
+            res = await fetch(addr)
+            await asyncio.sleep(REQUEST_DELAY)
+        sources.add(res[3])
+        return idx, tuple(res[:3])
+
+    new_chains: dict = {}
+    for chain in (0, 1):
+        old = state.chains.get(chain) or {"info": {}, "highest": -1}
+        info: dict = {}
+        highest = -1
+        known = [i for i, v in old["info"].items() if v[2] > 0]
+        for idx, v in await asyncio.gather(*(q(chain, i) for i in known)):
+            info[idx] = v
+            if v[2] > 0:
+                highest = max(highest, idx)
+        nxt = 0 if not old["info"] else old["highest"] + 1
+        nxt = max(nxt, 0)
+        while nxt <= highest + GAP_LIMIT:
+            batch = [i for i in range(nxt, highest + GAP_LIMIT + 1) if i not in info]
+            batch = batch[:GAP_LIMIT]
+            if not batch:
+                break
+            for idx, v in await asyncio.gather(*(q(chain, i) for i in batch)):
+                info[idx] = v
+                if v[2] > 0:
+                    highest = max(highest, idx)
+            nxt = batch[-1] + 1
+        new_chains[chain] = {"info": info, "highest": highest}
+    state.chains = new_chains
+
+    out = ScanResult(sources=sorted(sources))
+    for chain in (0, 1):
+        for c, u, t in new_chains[chain]["info"].values():
+            out.confirmed += c
+            out.unconfirmed += u
+            if t > 0:
+                out.used += 1
+                out.txs += t
+    return out
+
+
+async def scan_address(fetch: FetchAddress, address: str) -> ScanResult:
+    c, u, t, src = await fetch(address)
+    return ScanResult(
+        confirmed=c, unconfirmed=u, used=1 if t else 0, txs=t, sources=[src]
+    )
