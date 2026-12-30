@@ -33,7 +33,10 @@ logger = logging.getLogger(__name__)
 CACHE_TTL = 300.0  # seconds a good balance is served without asking an explorer
 ERROR_TTL = 60.0  # seconds a failure is remembered (do not hammer explorers)
 PRICE_TTL = 120.0
-FIRST_SCAN_WAIT = 20.0  # a request waits this long for a cold scan, then moves on
+FIRST_SCAN_WAIT = 2.0  # a request waits this long for a cold scan, then moves on
+STALE_AFTER = (
+    3 * CACHE_TTL
+)  # a served-while-refreshing balance older than this is flagged stale
 MAX_ACCOUNTS = 20
 NAME_MAX = 40
 USER_AGENT = "condor-watch-only"
@@ -180,6 +183,11 @@ class WatchOnlyService:
         if task is None:
             task = asyncio.ensure_future(self._run_scan(record))
             self._tasks[aid] = task
+        if entry is not None:
+            # Stale-while-revalidate: never make a request wait for a refresh
+            # when there is a previous balance to show. The scan keeps running
+            # and fills the cache for the next request.
+            return entry, (time.monotonic() - entry.ts) < STALE_AFTER
         try:
             # shield: a slow cold scan keeps running (and fills the cache for
             # the next request) after this request has stopped waiting.
@@ -221,11 +229,12 @@ class WatchOnlyService:
         results = await asyncio.gather(
             *(self._entry(r, wait) for r in records), return_exceptions=True
         )
-        price = (
-            await self.btc_usd(price_hint)
-            if any(r.get("network") == "btc" for r in records)
-            else None
-        )
+        price = None
+        if any(r.get("network") == "btc" for r in records):
+            try:
+                price = await asyncio.wait_for(self.btc_usd(price_hint), 3.0)
+            except asyncio.TimeoutError:
+                price = self._price[1]  # last known, possibly None
         out: list[AccountBalance] = []
         for rec, res in zip(records, results):
             network = rec.get("network", "btc")
