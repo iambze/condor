@@ -130,6 +130,29 @@ describe("adding an account", () => {
     expect(container.querySelector('input[aria-label="xpub or address"]')).toBeNull();
   });
 
+  it("sends the chosen network with a Solana or Ethereum address", async () => {
+    calls.addWatchOnlyAccount.mockResolvedValue({ ...ACCOUNT, id: "n", network: "sol", kind: "address" });
+    await render();
+    await click(button("Add account"));
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="Network"]')!;
+    expect([...select.options].map((o) => o.value)).toEqual(["btc", "sol", "eth"]);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, "sol");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(container.textContent).toContain("native stake");
+    await type("Account name", "Ledger SOL");
+    await type("Solana address", "2gf38c4vMYFfoFw83wTnvcahb3MTH1pDMhsEXnRkbTqS");
+    await click(button("Add"));
+    await settle();
+
+    expect(calls.addWatchOnlyAccount).toHaveBeenCalledWith("s1", {
+      name: "Ledger SOL",
+      network: "sol",
+      value: "2gf38c4vMYFfoFw83wTnvcahb3MTH1pDMhsEXnRkbTqS",
+    });
+  });
+
   it("will not submit without a name and a value", async () => {
     await render();
     await click(button("Add account"));
