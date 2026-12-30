@@ -19,6 +19,7 @@ import { CREDENTIAL_FIELD_PATTERNS } from "@/lib/credential-fields";
 import { credentialsQuery, gatewayWalletsQuery, invalidateCredentialQueries } from "@/lib/queryClient";
 import { ConnectHyperliquid } from "./ConnectHyperliquid";
 import { ImportGatewayWallet, type WalletChain } from "./ImportGatewayWallet";
+import { WatchOnlySettings } from "./WatchOnlyAccounts";
 
 type Step =
   | "list"
@@ -631,7 +632,7 @@ export function ApiKeysSettings() {
       {/* ── Gateway wallets ── */}
       <div>
         <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-          Wallets
+          Gateway wallets (trading)
         </h3>
         {walletsError ? (
           <p className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-3 text-xs text-[var(--color-text-muted)]">
@@ -718,6 +719,9 @@ export function ApiKeysSettings() {
           <p className="mt-2 text-xs text-[var(--color-red)]">{deleteWalletMut.error.message}</p>
         )}
       </div>
+
+      {/* ── Watch-only accounts (public data, no key) ── */}
+      <WatchOnlySettings server={server} />
     </div>
   );
 }

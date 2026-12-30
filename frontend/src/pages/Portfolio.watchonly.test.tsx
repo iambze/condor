@@ -3,9 +3,8 @@
  *
  * They arrive as ordinary connectors flagged `watch_only`, so they sort, total
  * and expand like an exchange, and carry a "Ledger / watch-only" badge so nobody
- * mistakes them for something tradable. The add form sends the xpub once and
- * shows the server's refusal (private key, bad checksum) in place; removing an
- * account asks first.
+ * mistakes them for something tradable. Adding and removing them lives in
+ * Settings (see WatchOnlyAccounts.test.tsx); here there is only a link there.
  *
  * Needs a DOM, so this file overrides vitest's default `node` environment.
  *
@@ -30,8 +29,6 @@ const calls = vi.hoisted(() => ({
   getAgents: vi.fn(),
   getActiveOrders: vi.fn(),
   getHyperliquidClosedTrades: vi.fn(),
-  addWatchOnlyAccount: vi.fn(),
-  deleteWatchOnlyAccount: vi.fn(),
 }));
 
 vi.mock("@/lib/api", () => ({ api: calls }));
@@ -182,79 +179,13 @@ describe("watch-only connectors in the balance table", () => {
   });
 });
 
-describe("adding an account", () => {
-  async function openForm() {
-    await click(button("Add account"));
-  }
-
-  it("sends name, BTC and the pasted value, then reloads the portfolio", async () => {
-    calls.addWatchOnlyAccount.mockResolvedValue({ id: "n", name: "Cold", network: "btc", kind: "xpub", fingerprint: "x" });
+describe("managing accounts", () => {
+  it("only displays them here and points to Settings for adding or removing", async () => {
     await render();
-    await openForm();
-    await type("Account name", "Cold");
-    await type("xpub or address", `  ${XPUB}  `);
-    const before = calls.getPortfolio.mock.calls.length;
 
-    await click(button("Add"));
-    await settle();
-
-    expect(calls.addWatchOnlyAccount).toHaveBeenCalledWith("s1", { name: "Cold", network: "btc", value: XPUB });
-    expect(calls.getPortfolio.mock.calls.length).toBeGreaterThan(before);
-    expect(container.querySelector('input[aria-label="xpub or address"]')).toBeNull();
-  });
-
-  it("will not submit without a name and a value", async () => {
-    await render();
-    await openForm();
-    expect(button("Add").disabled).toBe(true);
-    await type("Account name", "Cold");
-    expect(button("Add").disabled).toBe(true);
-  });
-
-  it("shows the server's refusal and keeps the form open", async () => {
-    calls.addWatchOnlyAccount.mockRejectedValue(new Error("That looks like a private key or seed."));
-    await render();
-    await openForm();
-    await type("Account name", "Cold");
-    await type("xpub or address", "xprv-nope");
-    await click(button("Add"));
-    await settle();
-
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain("private key or seed");
-    expect(container.querySelector('input[aria-label="xpub or address"]')).not.toBeNull();
-  });
-
-  it("warns never to enter a private key or seed phrase", async () => {
-    await render();
-    await openForm();
-    expect(container.textContent).toContain("never enter a private key or seed phrase");
-  });
-});
-
-describe("removing an account", () => {
-  const trash = () => container.querySelector<HTMLButtonElement>('button[aria-label="Remove ledger · Main"]')!;
-
-  it("offers removal on the Ledger row only", async () => {
-    await render();
-    expect(trash()).not.toBeNull();
-    expect(container.querySelector('button[aria-label="Remove binance"]')).toBeNull();
-  });
-
-  it("deletes after confirmation", async () => {
-    calls.deleteWatchOnlyAccount.mockResolvedValue({ ok: true });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    await render();
-    await click(trash());
-    await settle();
-
-    expect(calls.deleteWatchOnlyAccount).toHaveBeenCalledWith("s1", "acc1");
-  });
-
-  it("does nothing when the confirmation is declined", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
-    await render();
-    await click(trash());
-
-    expect(calls.deleteWatchOnlyAccount).not.toHaveBeenCalled();
+    expect([...container.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Add account")).toBe(false);
+    expect(container.querySelector('button[aria-label="Remove ledger · Main"]')).toBeNull();
+    const link = container.querySelector<HTMLAnchorElement>('a[href="/settings?tab=keys"]');
+    expect(link?.textContent).toContain("Settings");
   });
 });
