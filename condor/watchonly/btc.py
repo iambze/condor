@@ -362,6 +362,15 @@ class ScanResult:
     def total_btc(self) -> float:
         return self.total_sats / SATS
 
+    # The interface every scanner result shares (see ``service._SCANNERS``).
+    @property
+    def amount(self) -> float:
+        return self.total_btc
+
+    @property
+    def staked(self) -> float:
+        return 0.0
+
 
 async def scan_xpub(
     deriver: XpubDeriver, fetch: FetchAddress, state: Optional[ScanState] = None
