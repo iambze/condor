@@ -9,3 +9,4 @@ stack/06-display-timezone
 stack/07-local-mm-routines
 stack/08-liquid
 stack/09-watchonly
+stack/10-fork-updates
