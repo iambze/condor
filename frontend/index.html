@@ -6,7 +6,25 @@
     <!-- Installable as an app (FEAT-082). Vite copies public/ verbatim, so this
          is served by the file arm of the SPA route with no route to add. -->
     <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- iPhone: `viewport-fit=cover` lets the shell paint under the notch and
+         the home indicator and pad itself with `env(safe-area-inset-*)`.
+         `maximum-scale=1` stops iOS Safari auto-zooming into any field under
+         16px on focus (and leaving the page zoomed and off-frame afterwards);
+         iOS still lets the user pinch-zoom, so nothing is taken away. -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover"
+    />
+    <!-- Kept in step with the light/dark theme by hooks/useTheme.ts. -->
+    <meta name="theme-color" content="#080c18" />
+    <!-- Home-screen app on iOS: full screen, a status bar that follows the
+         theme (not the white-on-anything translucent one, unreadable on the
+         light theme), and a real icon instead of a page thumbnail. -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Condor" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
     <title>Condor</title>
   </head>
   <body>
