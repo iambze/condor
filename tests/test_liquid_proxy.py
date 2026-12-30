@@ -72,3 +72,23 @@ def test_failed_refresh_alerts_once_and_still_raises(tmp_path, monkeypatch):
         with pytest.raises(OSError):
             liquid_oauth.get_access_token()
     assert len(sent) == 1
+
+
+def test_liquid_mounted_in_live_loop_but_not_in_dry_run(monkeypatch, tmp_path):
+    from condor.runtime import toolsets
+
+    f = tmp_path / "token.json"
+    f.write_text("{}")
+    monkeypatch.setenv("LIQUID_OAUTH_FILE", str(f))
+
+    class _Agent:
+        tools = ["liquid"]
+
+    class _Store:
+        def get(self, slug):
+            return _Agent()
+
+    monkeypatch.setattr("condor.agents.agent.AgentStore", _Store)
+    assert [e["name"] for e in toolsets._liquid_entries("a", "loop")] == ["liquid"]
+    assert [e["name"] for e in toolsets._liquid_entries("a", "")] == ["liquid"]
+    assert toolsets._liquid_entries("a", "dry_run") == []
