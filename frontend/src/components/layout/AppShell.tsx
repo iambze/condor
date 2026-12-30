@@ -70,6 +70,11 @@ function AppShellBody() {
   const { pathname, search } = useLocation();
   // The Hub and an agent's workspace are Agents' pages (see the nav below).
   const inAgentsSection = pathname === "/hub" || pathname.startsWith("/agents/");
+  // `end` keeps `/` from matching every route, so the Hub and an agent's own
+  // workspace are claimed for Agents by hand: they are Agents' pages, and a nav
+  // with nothing lit there left the reader with no idea where they were.
+  const navLit = (to: string, isActive: boolean) =>
+    isActive || (to === "/" && inAgentsSection);
   const navigate = useNavigate();
   const { hasKeys, isLoading: keysLoading, isError: keysError } = useCredentials();
   const [reportOpen, setReportOpen] = useState(false);
@@ -122,9 +127,13 @@ function AppShellBody() {
   useViewFacts(() => routeFacts(pathname, search, queryClient));
 
   return (
-    <div className="flex h-screen flex-col">
-      {/* Top bar */}
-      <header className="flex h-12 shrink-0 items-center border-b border-[var(--color-border)] bg-[var(--color-surface)] px-4">
+    // `h-dvh`, not `h-screen`: on iOS Safari `100vh` is the height with the
+    // toolbar hidden, so a screen-tall shell put its bottom — the chat input,
+    // the mobile tab bar — under Safari's own toolbar. `dvh` is what is visible.
+    <div className="flex h-dvh flex-col">
+      {/* Top bar. The safe-area padding is the notch / Dynamic Island in an
+          installed (home-screen) app and in landscape; it is 0 everywhere else. */}
+      <header className="flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center border-b border-[var(--color-border)] bg-[var(--color-surface)] pt-[env(safe-area-inset-top)] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
         {/* Left: logo + nav. `min-w-0 flex-1` so this side gives way when the
             window narrows, instead of pushing the controls on the right off
             screen (the bar used to need ~1080px and never shrank). */}
@@ -135,8 +144,11 @@ function AppShellBody() {
           </NavLink>
 
           {/* Labels drop to icons below ~1120px; past that, the strip scrolls
-              inside its own space rather than overflowing the page. */}
-          <nav className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+              inside its own space rather than overflowing the page. Below `md`
+              (a phone) it is not drawn at all: the strip had room for one icon
+              there and hid the other six in a scroll nobody could see, so the
+              phone gets the tab bar at the foot of the screen instead. */}
+          <nav className="hidden min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] md:flex">
             {NAV_ITEMS.map(({ to, icon: Icon, label }) => (
               <NavLink
                 key={to}
@@ -146,13 +158,9 @@ function AppShellBody() {
                 aria-label={label}
                 className={({ isActive }) =>
                   `flex shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors min-[1120px]:px-3 ${
-                    // `end` keeps `/` from matching every route, so the Hub and
-                    // an agent's own workspace are claimed for Agents by hand:
-                    // they are Agents' pages, and a nav with nothing lit there
-                    // left the reader with no idea where they were.
                     // Solid gold with ink for the current page, muted for the
                     // rest — Botcamp's sidebar (Hummingbot design system).
-                    isActive || (to === "/" && inAgentsSection)
+                    navLit(to, isActive)
                       ? "bg-[var(--color-nav-active)] text-[var(--on-nav-active)] shadow-sm"
                       : "text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
                   }`
@@ -199,9 +207,12 @@ function AppShellBody() {
       <TelemetryConsentBanner />
 
       {/* Main content */}
+      {/* `min-h-0` so a page taller than the screen scrolls inside `main`
+          instead of pushing the phone tab bar below the fold. A phone gets a
+          12px gutter rather than 24px: a quarter of the width less wasted. */}
       <main
-        className={`relative flex-1 ${
-          isFullBleed ? "overflow-hidden" : "overflow-auto p-6"
+        className={`relative min-h-0 flex-1 ${
+          isFullBleed ? "overflow-hidden" : "overflow-auto p-3 md:p-6"
         }`}
       >
         <ErrorBoundary resetKey={pathname + server}>
@@ -209,6 +220,44 @@ function AppShellBody() {
         </ErrorBoundary>
         {showKeysOverlay && <ConnectKeysOverlay />}
       </main>
+
+      {/* The phone's nav (below `md`): the same entries as the top strip, as a
+          tab bar under the thumb. In the column, not `fixed`, so `main` ends
+          where it starts and nothing scrolls underneath it; padded for the
+          home indicator. */}
+      <nav
+        aria-label="Main"
+        className="flex shrink-0 border-t border-[var(--color-border)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] md:hidden"
+      >
+        {NAV_ITEMS.map(({ to, icon: Icon, label }) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={to === "/"}
+            aria-label={label}
+            className={({ isActive }) =>
+              `flex min-h-[3.25rem] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-medium leading-none transition-colors ${
+                navLit(to, isActive)
+                  ? "text-[var(--color-primary)]"
+                  : "text-[var(--color-text-muted)]"
+              }`
+            }
+          >
+            {({ isActive }) => (
+              <>
+                <span
+                  className={`flex h-7 w-11 items-center justify-center rounded-full transition-colors ${
+                    navLit(to, isActive) ? "bg-[var(--color-nav-active)] text-[var(--on-nav-active)]" : ""
+                  }`}
+                >
+                  <Icon className="h-[18px] w-[18px]" />
+                </span>
+                <span className="max-w-full truncate px-0.5">{label}</span>
+              </>
+            )}
+          </NavLink>
+        ))}
+      </nav>
 
       <ReportIssueDialog open={reportOpen} onClose={() => setReportOpen(false)} />
 

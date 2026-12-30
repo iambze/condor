@@ -410,7 +410,7 @@ export function DexPool() {
   const pairLabel = poolLabel(pool);
 
   return (
-    <div className="-m-6 flex h-[calc(100%+3rem)] flex-col">
+    <div className="-m-3 flex h-[calc(100%+1.5rem)] flex-col md:-m-6 md:h-[calc(100%+3rem)]">
       {/* Nothing on this page fails loudly when the budget is spent — the chart
           just stops moving and the stats freeze — so it is said here instead. */}
       <UpstreamNotice state={upstream} className="shrink-0 border-b" />

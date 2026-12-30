@@ -826,7 +826,7 @@ export function CreateExecutor() {
     // Below md the page stacks — chart, then the form, then the tables — and
     // grows with its content so the shell scrolls it (UX review, phone layout).
     // Side by side, each pane would be a sliver at 390px wide.
-    <div className="-m-6 flex flex-col md:h-[calc(100%+3rem)]">
+    <div className="-m-3 flex flex-col md:-m-6 md:h-[calc(100%+3rem)]">
       {/* Top Bar */}
       <div className="flex flex-wrap items-center border-b border-[var(--color-border)] bg-[var(--color-surface)] md:flex-nowrap">
         {/* Back button */}
