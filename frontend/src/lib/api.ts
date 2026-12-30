@@ -3462,6 +3462,9 @@ export const api = {
     ),
 
   /** Watch-only accounts. `value` is sent once and never comes back. */
+  listWatchOnlyAccounts: (server: string) =>
+    apiFetch<WatchOnlyAccount[]>(`/api/v1/servers/${encodeURIComponent(server)}/watch-only`),
+
   addWatchOnlyAccount: (server: string, body: { name: string; network: "btc"; value: string }) =>
     apiFetch<WatchOnlyAccount>(`/api/v1/servers/${encodeURIComponent(server)}/watch-only`, {
       method: "POST",
