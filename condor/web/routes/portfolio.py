@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ from condor.fetchers.portfolio import (
     dedupe_unified_accounts,
 )
 from condor.server_data_service import ServerDataType, get_server_data_service
+from condor.watchonly.service import get_watch_only_service
 from condor.web.auth import require_server_access
 from condor.web.models import (
     BalanceItem,
@@ -136,8 +138,81 @@ async def get_portfolio(
                     )
                 )
 
+    # Watch-only accounts (Ledger xpub / address). Known limitation: the history
+    # chart below comes from the Hummingbot server's own snapshots and never
+    # includes them.
+    watch_only = await _watch_only_connectors(name)
+    connectors.extend(watch_only)
+    watch_only_usd = sum(c.total_usd for c in watch_only)
+
     total_usd = sum(c.total_usd for c in connectors)
-    return PortfolioResponse(server=name, connectors=connectors, total_usd=total_usd)
+    return PortfolioResponse(
+        server=name,
+        connectors=connectors,
+        total_usd=total_usd,
+        watch_only_usd=watch_only_usd,
+    )
+
+
+async def _watch_only_connectors(server: str) -> list[ConnectorBalance]:
+    """One connector per watch-only account; ``[]`` on any failure.
+
+    An explorer outage must never break the exchange portfolio, so everything
+    here is guarded; a single failing account comes back as a connector with an
+    ``error`` instead.
+    """
+    try:
+        records = get_config_manager().list_watch_only(server)
+        if not records:
+            return []
+        price_hint = await _server_btc_usd(server)
+        rows = await get_watch_only_service().balances(records, price_hint)
+        out: list[ConnectorBalance] = []
+        for r in rows:
+            usd = r.usd_value
+            out.append(
+                ConnectorBalance(
+                    connector=f"ledger · {r.name}",
+                    balances=(
+                        [
+                            BalanceItem(
+                                token=r.symbol,
+                                total=r.balance,
+                                available=r.balance,
+                                usd_value=usd,
+                            )
+                        ]
+                        if r.balance > 0
+                        else []
+                    ),
+                    total_usd=usd,
+                    note=(
+                        f"{r.used_addresses} used addresses"
+                        if r.used_addresses
+                        else None
+                    ),
+                    watch_only=True,
+                    network=r.network,
+                    account_id=r.id,
+                    error=r.error,
+                )
+            )
+        return out
+    except Exception:
+        logger.warning("Watch-only balances unavailable", exc_info=True)
+        return []
+
+
+async def _server_btc_usd(server: str) -> Optional[float]:
+    """BTC/USD from the server's own ticker pool when it is already warm."""
+    try:
+        from condor.market_rates import get_price_pool
+        from condor.rates import find_rate
+
+        pool = await asyncio.wait_for(get_price_pool(server), 3.0)
+        return find_rate(pool, "BTC-USD") if pool else None
+    except Exception:
+        return None
 
 
 @router.get(
