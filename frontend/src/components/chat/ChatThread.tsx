@@ -248,7 +248,10 @@ export function ChatThread({
       {/* Messages area */}
       <div
         ref={scrollRef}
-        className="flex-1 overflow-y-auto px-4 py-4"
+        // `overflow-x-hidden`: the transcript only ever scrolls up and down.
+        // What can be wider than it — tables, code blocks — scrolls in its own
+        // box (see `.chat-table-wrap` and `pre` in index.css).
+        className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-4"
         // Esc pressed with focus in the transcript still stops the answer.
         {...CHAT_SURFACE_PROPS}
       >
