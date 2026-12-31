@@ -266,3 +266,12 @@ Routines run in 3 contexts. `context.bot` is **never None** — always safe to c
 2. Edit config: send `key=value` messages
 3. For one-shot: `▶️ Run` / `🔄 Background` / `⏱️ Schedule`
 4. For continuous: `▶️ Start` → runs forever → `⏹ Stop`
+
+## Fork workflow (this checkout is a fork of hummingbot/condor)
+
+Read `fork/README.md` before touching branches. In short:
+
+- `main` mirrors `origin/main` — never commit there. Push to remote `fork` only, never `origin`.
+- Our patches live on ordered branches `stack/01…07-*` (order in `fork/STACK`), each on top of the previous one.
+- `deploy/local` is what runs on the host: last stack branch + `ops/fork-tooling`. It is **rebuilt** by `fork/sync-upstream.sh --apply`, so a change made only there is lost on the next rebuild. Put the commit on the matching `stack/*` branch (or cherry-pick it there right after).
+- Updating to a newer Hummingbot: `fork/sync-upstream.sh` (check only), then `--apply [--push]`. It snapshots first, runs the full tests, and stops on a conflict before changing anything.
