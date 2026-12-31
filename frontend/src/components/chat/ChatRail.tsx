@@ -14,6 +14,7 @@ import {
   PanelLeftOpen,
   Plus,
   Trash2,
+  X,
   Zap,
 } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
@@ -153,6 +154,16 @@ export const ChatRail = memo(function ChatRail({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paneOpen]);
 
+  // Escape closes the phone overlay too (a keyboard on an iPad, mostly).
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
   // Only the reader's own toggle is written down. What the layout does on its
   // own is about this moment, and a passing squeeze must not become the answer
   // for every session after it.
@@ -229,6 +240,18 @@ export const ChatRail = memo(function ChatRail({
   }
 
   return (
+    <>
+    {/* Below `md` the rail lies over the chat, and over the bar holding the
+        toggle that opened it — so the dimmed rest of the screen is the way
+        out: a tap anywhere beside the rail closes it, as in any phone app. */}
+    {open && (
+      <div
+        data-testid="chat-rail-backdrop"
+        aria-hidden="true"
+        onClick={onClose}
+        className="absolute inset-0 z-20 bg-black/40 md:hidden"
+      />
+    )}
     <aside
       className={`${
         open ? "flex" : "hidden"
@@ -248,6 +271,18 @@ export const ChatRail = memo(function ChatRail({
         >
           <PanelLeftClose className="h-4 w-4" />
           Hide
+        </button>
+        {/* The phone's own way out, where "Hide" sits on a desktop: the
+            overlay covers the toggle that opened it. */}
+        <button
+          data-testid="chat-rail-close"
+          onClick={onClose}
+          className="flex items-center gap-1.5 self-stretch border-l border-[var(--color-border)] px-3 text-[12px] font-medium text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] md:hidden"
+          title="Close"
+          aria-label="Close conversations"
+        >
+          <X className="h-4 w-4" />
+          Close
         </button>
       </div>
 
@@ -418,6 +453,7 @@ export const ChatRail = memo(function ChatRail({
         , its loops and your chats with it? This cannot be undone.
       </ConfirmDialog>
     </aside>
+    </>
   );
 });
 
