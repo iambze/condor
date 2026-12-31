@@ -3775,6 +3775,9 @@ export const api = {
     );
   },
 
+  /** The Liquid paper account, read-only. Host-wide (one Liquid login), admin-only. */
+  getLiquidPaper: () => apiFetch<LiquidPaperResponse>("/api/v1/liquid/paper"),
+
   getHyperliquidClosedTrades: (server: string, days = 90) =>
     apiFetch<HyperliquidClosedTradesResponse>(
       `/api/v1/servers/${encodeURIComponent(server)}/hyperliquid/closed-trades?days=${days}`,
@@ -5588,3 +5591,64 @@ export const api = {
       { method: "POST", body: JSON.stringify({ endpoint }) },
     ),
 };
+
+// ── Liquid (paper) — read-only view of the Liquid paper account ──
+
+export interface LiquidPosition {
+  symbol: string;
+  /** `VVV`, `xyz:DRAM`: the symbol without `-PERP`, to match a Hyperliquid pair's base. */
+  base: string;
+  side: string;
+  size: number | null;
+  entry_price: number | null;
+  mark_price: number | null;
+  leverage: number | null;
+  unrealized_pnl: number | null;
+  roe: number | null;
+  liquidation_price: number | null;
+  margin: number | null;
+  take_profit: number | null;
+  stop_loss: number | null;
+}
+
+export interface LiquidOrder {
+  id: string;
+  symbol: string;
+  base: string;
+  side: string;
+  /** `limit`, `tp`, `sl`, or another trigger kind. */
+  kind: string;
+  size: number | null;
+  limit_price: number | null;
+  trigger_price: number | null;
+  reduce_only: boolean;
+  placed_at: string | null;
+}
+
+export interface LiquidClosedTrade {
+  symbol: string;
+  base: string;
+  side: string;
+  opened_at: string | null;
+  closed_at: string | null;
+  size: number | null;
+  entry_price: number | null;
+  exit_price: number | null;
+  gross_pnl: number | null;
+  fees: number;
+  net_pnl: number | null;
+  /** False when Liquid only saw part of the lifecycle (its fill window is bounded). */
+  complete: boolean;
+}
+
+export interface LiquidPaperResponse {
+  available: boolean;
+  error?: string | null;
+  /** True only when every payload said paper; false means figures were withheld. */
+  paper?: boolean | null;
+  account?: { equity: number | null; available: number | null; margin_used: number | null } | null;
+  positions?: LiquidPosition[];
+  orders?: LiquidOrder[];
+  closed?: LiquidClosedTrade[];
+  history_note?: string;
+}
