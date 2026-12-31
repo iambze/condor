@@ -1,4 +1,4 @@
-"""Continuous routines that must come back after every Condor restart.
+"""Routines that must come back after every Condor restart.
 
 A continuous routine started through MCP/web lives only in the RoutineStore's
 memory, so a restart ends it for good (only Telegram-started ones are restored
@@ -7,6 +7,12 @@ each enabled entry again:
 
     [{"routine": "solana_dex_lp_expert/lp_paper_ab", "config": {},
       "server_name": "local", "user_id": 123, "enabled": true}]
+
+An entry with ``interval_sec`` is a scheduled one-shot instead: it is
+scheduled again at that interval (web schedules are not restored either):
+
+    [{"routine": "directional_trader/tsmom_rebalancer", "config": {...},
+      "interval_sec": 3600, "server_name": "local", "user_id": 123}]
 
 Remove the entry (or set ``enabled`` false) to stop it coming back.
 """
@@ -19,13 +25,17 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-AUTOSTART_FILE = Path(__file__).resolve().parent.parent / "data" / "routine_autostart.json"
+AUTOSTART_FILE = (
+    Path(__file__).resolve().parent.parent / "data" / "routine_autostart.json"
+)
 
 
-def _already_running(store, routine: str, config: dict) -> bool:
+def _already_running(
+    store, routine: str, config: dict, status: str = "running"
+) -> bool:
     return any(
         i.get("routine_name") == routine
-        and i.get("status") == "running"
+        and i.get("status") == status
         and (i.get("config") or {}) == config
         for i in store.list_instances()
     )
@@ -50,15 +60,19 @@ async def start_autostart_routines(path: Path = AUTOSTART_FILE) -> int:
             continue
         routine = entry.get("routine")
         config = entry.get("config") or {}
-        if not routine or _already_running(store, routine, config):
+        interval = entry.get("interval_sec")
+        status = "scheduled" if interval else "running"
+        if not routine or _already_running(store, routine, config, status):
             continue
+        server = entry.get("server_name", "local")
+        user_id = int(entry.get("user_id", 0))
         try:
-            iid = await store.start_continuous(
-                routine,
-                config,
-                entry.get("server_name", "local"),
-                int(entry.get("user_id", 0)),
-            )
+            if interval:
+                iid = await store.schedule(
+                    routine, config, server, int(interval), user_id
+                )
+            else:
+                iid = await store.start_continuous(routine, config, server, user_id)
             started += 1
             logger.info(f"routine autostart: {routine} -> {iid}")
         except Exception as e:
