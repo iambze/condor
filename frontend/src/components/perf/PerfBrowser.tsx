@@ -2471,6 +2471,17 @@ export function PerfBrowser({
       {/* Left sidebar: the scope picker. Open on a phone it lies over the
           report rather than beside it (288px of a 390px screen left the report
           a sliver); from `md` up it sits in the row as before. */}
+      {/* Open over the report on a phone, the rest of the screen is dimmed and
+          a tap on it folds the sidebar back — the same way out as the chat's
+          conversation rail. */}
+      {!isCompact && (
+        <div
+          data-testid="scope-sidebar-backdrop"
+          aria-hidden="true"
+          onClick={() => setIsCompact(true)}
+          className="absolute inset-0 z-20 bg-black/40 md:hidden"
+        />
+      )}
       <div
         className={`flex flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)] transition-all ${
           isCompact ? "w-12" : "absolute inset-y-0 left-0 z-30 w-72 shadow-2xl md:static md:z-auto md:shadow-none"
@@ -2492,7 +2503,7 @@ export function PerfBrowser({
             )}
             <button
               onClick={() => setIsCompact(!isCompact)}
-              className="rounded p-1 text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)]"
+              className="rounded p-2 md:p-1 text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)]"
               title={isCompact ? "Expand sidebar" : "Collapse sidebar"}
             >
               {isCompact ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronLeft className="h-3.5 w-3.5" />}
