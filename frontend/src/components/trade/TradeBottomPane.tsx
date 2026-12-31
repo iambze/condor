@@ -26,6 +26,8 @@ import { ConfirmDialog } from "@/components/agent/ConfirmDialog";
 import { ClosedTradesTab } from "./ClosedTradesTab";
 import { PaneTabBar, PaneToggleBar } from "./PaneChrome";
 import { OrderHistoryTab } from "./OrderHistoryTab";
+import { LiquidPaperTab } from "./LiquidPaperTab";
+import { liquidCount, liquidPaperQuery } from "@/lib/liquidPaper";
 import { HoldsTable } from "@/components/portfolio/PositionsTab";
 import { focusParam, tradeHref, type FocusSpec } from "@/lib/chartFocus";
 import { closedTradesQuery, rangeLabel } from "@/lib/closedTrades";
@@ -313,7 +315,11 @@ export function TradeBottomPane({
     if (controlled) onExpandedChange?.(!expandedProp);
     else setExpandedOwn((p) => !p);
   };
-  const [tab, setTab] = useState<"executors" | "positions" | "orders" | "history" | "closed">("executors");
+  const [tab, setTab] = useState<"executors" | "positions" | "orders" | "history" | "closed" | "liquid">("executors");
+  // The Liquid paper account, on every market: it is a separate account, not
+  // this one's slice. Hidden when Liquid is not connected or for a non-admin.
+  const { data: liquidData, isLoading: isLoadingLiquid } = useQuery(liquidPaperQuery());
+  const showLiquid = !!liquidData?.available;
   // Hyperliquid's own closed-trade history, every pair on the wallet.
   const showClosed = connector.startsWith("hyperliquid");
   // Read here too, not only when the tab opens, so its label carries a count.
@@ -604,6 +610,7 @@ export function TradeBottomPane({
               { key: "orders", label: "Open orders", count: openOrders.length, loading: isLoadingOrders },
               { key: "history", label: "Order history", hidden: !showClosed },
               { key: "closed", label: "Closed trades", count: closedInRange?.length ?? null, hidden: !showClosed },
+              { key: "liquid", label: "Liquid (paper)", count: liquidCount(liquidData), hidden: !showLiquid },
             ]}
             trailing={
               /* This pane is the slice for one market or pool; Activity is where
@@ -797,6 +804,10 @@ export function TradeBottomPane({
                 sinceMs={closedSinceMs}
                 windowLabel={rangeSeconds ? rangeLabel(rangeSeconds) : undefined}
               />
+            )}
+
+            {showLiquid && tab === "liquid" && (
+              <LiquidPaperTab data={liquidData} isLoading={isLoadingLiquid} connector={connector} pair={pair} />
             )}
 
             {tab === "orders" && (

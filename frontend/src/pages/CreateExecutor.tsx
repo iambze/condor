@@ -74,6 +74,7 @@ import {
 } from "@/lib/gridExecutor";
 import { formatConnectorName, formatPriceSig } from "@/lib/formatters";
 import { useViewFacts } from "@/lib/viewFacts";
+import { liquidChartLines, liquidPaperQuery } from "@/lib/liquidPaper";
 
 // ── Type tabs config ──
 
@@ -708,9 +709,18 @@ export function CreateExecutor() {
 
   // What the chart is handed for the draft: nothing at all while the form is
   // folded away — a zero price draws no line (TradeChart skips `<= 0`).
+  // The Liquid paper position on this market (entry, TP, SL) and its resting
+  // limit orders, drawn beside the panel's own lines. Same query as the pane's tab.
+  const { data: liquidData } = useQuery(liquidPaperQuery());
+  const liquidLines = useMemo(() => liquidChartLines(liquidData, connector, pair), [liquidData, connector, pair]);
+
   const shownChartProps = useMemo(
     () => draftChartProps(chartProps, panelCollapsed),
     [panelCollapsed, chartProps],
+  );
+  const chartExtraLines = useMemo(
+    () => (liquidLines.length ? [...(shownChartProps.extraLines ?? []), ...liquidLines] : shownChartProps.extraLines),
+    [shownChartProps.extraLines, liquidLines],
   );
 
 
@@ -989,7 +999,7 @@ export function CreateExecutor() {
               lineLabels={shownChartProps.lineLabels}
               onPriceSet={handlePriceSet}
               pricePrecision={pricePrecision}
-              extraLines={shownChartProps.extraLines}
+              extraLines={chartExtraLines}
               executorOverlays={mainOverlays}
               positions={mainPositions}
               focusTarget={focusTarget}
