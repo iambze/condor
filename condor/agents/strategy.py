@@ -99,6 +99,10 @@ class Strategy:
     default_trading_context: str = ""
     created_by: int = 0  # user_id
     created_at: str = ""  # ISO timestamp
+    # The folder this strategy was loaded from. Its identity: renaming a loop
+    # changes the display name, never the folder, so sessions, config and the
+    # running instance stay where they are. Empty for a strategy not yet saved.
+    dir_slug: str = ""
 
     def __post_init__(self):
         if not self.created_at:
@@ -106,8 +110,14 @@ class Strategy:
 
     @property
     def slug(self) -> str:
-        """Filesystem-safe slug derived from the strategy name (unique per agent)."""
-        return slugify(self.name)
+        """The strategy's folder name (unique per agent).
+
+        Derived from the name only until the strategy exists on disk; after
+        that it is the folder it was loaded from. Re-deriving it from the name
+        on every read made a rename write ``loop.md`` into a new, empty folder
+        while the sessions, config and running instance stayed in the old one.
+        """
+        return self.dir_slug or slugify(self.name)
 
     @property
     def key(self) -> str:
@@ -157,6 +167,7 @@ def _load_strategy_from_file(path: Path, agent_slug: str) -> Strategy | None:
             default_trading_context=meta.get("default_trading_context", ""),
             created_by=meta.get("created_by", 0),
             created_at=meta.get("created_at", ""),
+            dir_slug=path.parent.name,
         )
     except Exception:
         log.exception("Failed to load strategy from %s", path)
