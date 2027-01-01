@@ -960,9 +960,27 @@ class TickEngine:
                     return
 
             try:
-                await asyncio.sleep(freq)
+                await asyncio.sleep(self._sleep_before_next_tick(freq))
             except asyncio.CancelledError:
                 break
+
+    def _sleep_before_next_tick(self, freq: int, now: float | None = None) -> float:
+        """Seconds to wait before the next tick.
+
+        By default a loop sleeps ``freq`` after a tick ENDS, so a 900s loop
+        whose ticks take a minute really ticks every ~16 min and walks round
+        the clock. With ``align_to_clock`` the next tick lands on the next
+        wall-clock multiple of ``freq`` (UTC epoch) plus ``align_offset_sec``
+        — ``frequency_sec: 900, align_offset_sec: 30`` ticks at :00:30,
+        :15:30, :30:30, :45:30, right after each 15m candle closes. A tick
+        that overruns a slot skips it rather than firing twice in a row.
+        """
+        if not self.config.get("align_to_clock") or freq <= 0:
+            return freq
+        offset = float(self.config.get("align_offset_sec", 0) or 0) % freq
+        now = time.time() if now is None else now
+        slot = ((now - offset) // freq + 1) * freq + offset
+        return max(0.0, slot - now)
 
     async def _tick(self) -> None:
         """One tick, in three phases: gather, run the model, persist.
@@ -2378,6 +2396,8 @@ class TickEngine:
             "lifetime_volume": sd.get("lifetime_volume"),
             "lifetime_instances": sd.get("lifetime_instances", []),
             "frequency_sec": self.config.get("frequency_sec", 60),
+            "align_to_clock": bool(self.config.get("align_to_clock", False)),
+            "align_offset_sec": self.config.get("align_offset_sec", 0),
             "tick_timeout_sec": resolve_tick_timeout(
                 execution_mode=self.config.get("execution_mode", "loop"),
                 strategy=self.config.get("tick_timeout_sec"),

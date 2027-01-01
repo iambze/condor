@@ -397,6 +397,17 @@ class AgentConfig(BaseModel):
         description="Total capital budget for this session in quote currency",
     )
     frequency_sec: int = Field(default=60, description="Tick frequency in seconds")
+    align_to_clock: bool = Field(
+        default=False,
+        description="Tick on wall-clock multiples of frequency_sec (UTC) instead of "
+        "frequency_sec after the previous tick ends, so ticks do not drift",
+    )
+    align_offset_sec: int = Field(
+        default=0,
+        ge=0,
+        description="With align_to_clock: seconds after each slot to tick "
+        "(e.g. 30 = just after a candle closes)",
+    )
     tick_timeout_sec: int = Field(
         default=0,
         description="Wall-clock budget for one tick's agent session, in seconds; "
