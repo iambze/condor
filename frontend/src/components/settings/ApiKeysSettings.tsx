@@ -14,9 +14,20 @@ import { useCallback, useMemo, useState } from "react";
 import { InlineConfirm } from "@/components/ui/InlineConfirm";
 import { useServer } from "@/hooks/useServer";
 import { OWNER_ONLY_HINT, useServerPermission } from "@/hooks/useServerPermission";
-import { type ConnectorInfo, type CredentialInfo, type GatewayWalletGroup, api } from "@/lib/api";
+import {
+  type ConnectorInfo,
+  type CredentialInfo,
+  DEFAULT_ACCOUNT,
+  type GatewayWalletGroup,
+  api,
+} from "@/lib/api";
 import { CREDENTIAL_FIELD_PATTERNS } from "@/lib/credential-fields";
-import { credentialsQuery, gatewayWalletsQuery, invalidateCredentialQueries } from "@/lib/queryClient";
+import {
+  CREDENTIALS_STALE_MS,
+  credentialsQuery,
+  gatewayWalletsQuery,
+  invalidateCredentialQueries,
+} from "@/lib/queryClient";
 import { ConnectHyperliquid } from "./ConnectHyperliquid";
 import { ImportGatewayWallet, type WalletChain } from "./ImportGatewayWallet";
 import { WatchOnlySettings } from "./WatchOnlyAccounts";
@@ -72,9 +83,38 @@ export function ApiKeysSettings() {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [confirmDeleteWallet, setConfirmDeleteWallet] = useState<string | null>(null);
 
+  // Hummingbot account the key list and every add/delete act on. One account holds
+  // one key per connector, so a second wallet on the same exchange (a reserve kept
+  // apart from the wallet a bot trades) lives in an account of its own.
+  const [selectedAccount, setSelectedAccount] = useState(DEFAULT_ACCOUNT);
+  const [newAccount, setNewAccount] = useState<string | null>(null);
+
+  const { data: accountsData } = useQuery({
+    queryKey: ["settings-accounts", server],
+    queryFn: () => api.getAccounts(server!),
+    enabled: !!server,
+    staleTime: CREDENTIALS_STALE_MS,
+  });
+  const accounts = useMemo(() => {
+    const list = accountsData?.accounts ?? [];
+    return list.includes(DEFAULT_ACCOUNT) ? list : [DEFAULT_ACCOUNT, ...list];
+  }, [accountsData]);
+  // A server switch (or a deleted account) can leave the selection pointing at an
+  // account that is not there; fall back rather than list an empty phantom.
+  const account = accounts.includes(selectedAccount) ? selectedAccount : DEFAULT_ACCOUNT;
+
+  const createAccountMut = useMutation({
+    mutationFn: (name: string) => api.createAccount(server!, name),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ["settings-accounts", server] });
+      setSelectedAccount(res.account_name);
+      setNewAccount(null);
+    },
+  });
+
   const { data: credsData, isLoading: loadingCreds } = useQuery({
-    ...credentialsQuery(server),
-    queryFn: () => api.getCredentials(server!),
+    ...credentialsQuery(server, account),
+    queryFn: () => api.getCredentials(server!, account),
     enabled: !!server,
   });
 
@@ -139,10 +179,11 @@ export function ApiKeysSettings() {
 
   const addMut = useMutation({
     mutationFn: () =>
-      api.addCredential(server!, {
-        connector_name: flow.connectorName,
-        credentials: flow.values,
-      }),
+      api.addCredential(
+        server!,
+        { connector_name: flow.connectorName, credentials: flow.values },
+        account,
+      ),
     onSuccess: (res) => {
       setRestartNotice(
         res.restart_required
@@ -155,7 +196,7 @@ export function ApiKeysSettings() {
   });
 
   const deleteMut = useMutation({
-    mutationFn: (connector: string) => api.deleteCredential(server!, connector),
+    mutationFn: (connector: string) => api.deleteCredential(server!, connector, account),
     onSuccess: (res, connector) => {
       setRestartNotice(
         res.restart_required
@@ -313,6 +354,7 @@ export function ApiKeysSettings() {
     return (
       <ConnectHyperliquid
         server={server}
+        account={account}
         onBack={() => setFlow({ ...INITIAL_FLOW, step: "select-type" })}
         onDone={() => {
           invalidate();
@@ -446,6 +488,9 @@ export function ApiKeysSettings() {
         </button>
         <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--color-text)]">
           Configure {flow.connectorName}
+          {account !== DEFAULT_ACCOUNT && (
+            <span className="font-normal text-[var(--color-text-muted)]">in {account}</span>
+          )}
           <a
             href={`https://hummingbot.org/exchanges/${flow.connectorName.replace(/_(perpetual|spot)$/, "")}/#how-to-connect`}
             target="_blank"
@@ -565,6 +610,81 @@ export function ApiKeysSettings() {
             <Plus className="h-3.5 w-3.5" /> Add API Key
           </button>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <label htmlFor="keys-account" className="text-[var(--color-text-muted)]">
+          Account
+        </label>
+        <select
+          id="keys-account"
+          value={account}
+          onChange={(e) => {
+            setSelectedAccount(e.target.value);
+            setConfirmDelete(null);
+            setRestartNotice("");
+          }}
+          className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-xs text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none"
+        >
+          {accounts.map((a) => (
+            <option key={a} value={a}>
+              {a}
+            </option>
+          ))}
+        </select>
+        {newAccount === null ? (
+          <button
+            onClick={() => {
+              createAccountMut.reset();
+              setNewAccount("");
+            }}
+            disabled={!isOwner}
+            title={
+              isOwner
+                ? "A separate account holds its own keys — e.g. a second wallet on the same exchange"
+                : OWNER_ONLY_HINT
+            }
+            className="flex items-center gap-1 rounded-md px-2 py-1 text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Plus className="h-3 w-3" /> New account
+          </button>
+        ) : (
+          <form
+            className="flex items-center gap-1"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (newAccount.trim()) createAccountMut.mutate(newAccount.trim());
+            }}
+          >
+            <input
+              autoFocus
+              aria-label="New account name"
+              value={newAccount}
+              onChange={(e) => setNewAccount(e.target.value)}
+              placeholder="e.g. btc_reserve"
+              maxLength={40}
+              className="w-36 rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-xs text-[var(--color-text)] focus:border-[var(--color-primary)] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!newAccount.trim() || createAccountMut.isPending}
+              className="flex items-center gap-1 rounded-md bg-[var(--color-primary-fill)] px-2 py-1 font-medium text-[var(--on-primary)] disabled:opacity-50"
+            >
+              {createAccountMut.isPending && <Loader2 className="h-3 w-3 animate-spin" />}
+              Create
+            </button>
+            <button
+              type="button"
+              onClick={() => setNewAccount(null)}
+              className="rounded-md px-2 py-1 text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)]"
+            >
+              Cancel
+            </button>
+          </form>
+        )}
+        {createAccountMut.error && (
+          <span className="text-[var(--color-red)]">{createAccountMut.error.message}</span>
+        )}
       </div>
 
       {restartNotice && (

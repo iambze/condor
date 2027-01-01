@@ -919,16 +919,82 @@ async def update_display_settings(body: dict, user: WebUser = Depends(get_curren
 
 # ── API Keys / Credentials ──
 
+DEFAULT_ACCOUNT = "master_account"
+# hummingbot-api stores each account as a directory of credential files, so the
+# name ends up in a filesystem path: keep it to a plain slug.
+_ACCOUNT_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 
-@router.get("/credentials")
-async def list_credentials(
+
+def _valid_account(account: str) -> str:
+    if not _ACCOUNT_NAME_RE.match(account or ""):
+        raise HTTPException(
+            status_code=400,
+            detail="Account name must be 1-40 letters, digits, '_' or '-'.",
+        )
+    return account
+
+
+class CreateAccountRequest(BaseModel):
+    account_name: str
+
+
+@router.get("/accounts")
+async def list_accounts(
+    server: str = Query(...),
+    user: WebUser = Depends(require_server_access_query),
+):
+    """The Hummingbot accounts on the server. Each holds one credential per
+    connector, so a second key for the same exchange — a wallet kept apart from
+    the one a bot trades — needs an account of its own."""
+    cm = get_config_manager()
+    client = await _get_client(cm, server)
+    try:
+        accounts = await client.accounts.list_accounts()
+    except Exception as e:
+        logger.exception("Failed to list accounts on '%s'", server)
+        raise upstream_error("Failed to list accounts", e)
+    names = [a for a in (accounts or []) if isinstance(a, str)]
+    # master_account first, the rest alphabetical.
+    names.sort(key=lambda a: (a != DEFAULT_ACCOUNT, a.lower()))
+    return {"accounts": names}
+
+
+@router.post("/accounts")
+async def create_account(
+    req: CreateAccountRequest,
     server: str = Query(...),
     user: WebUser = Depends(require_server_access_query),
 ):
     cm = get_config_manager()
+    # An account is a container for exchange keys: same owner line as the keys.
+    _require_owner(cm, user.id, server)
+    name = _valid_account(req.account_name.strip())
     client = await _get_client(cm, server)
     try:
-        creds_raw = await client.accounts.list_account_credentials("master_account")
+        existing = await client.accounts.list_accounts()
+        if name in (existing or []):
+            raise HTTPException(status_code=409, detail=f"Account '{name}' already exists.")
+        await client.accounts.add_account(name)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Failed to create account '%s' on '%s'", name, server)
+        raise upstream_error("Failed to create account", e)
+    get_server_data_service().invalidate(server, *CREDENTIAL_DERIVED)
+    return {"created": True, "account_name": name}
+
+
+@router.get("/credentials")
+async def list_credentials(
+    server: str = Query(...),
+    account: str = Query(DEFAULT_ACCOUNT),
+    user: WebUser = Depends(require_server_access_query),
+):
+    account = _valid_account(account)
+    cm = get_config_manager()
+    client = await _get_client(cm, server)
+    try:
+        creds_raw = await client.accounts.list_account_credentials(account)
         # API may return a list of strings or a list of dicts — normalize
         credentials = []
         if isinstance(creds_raw, list):
@@ -1024,8 +1090,10 @@ def _restart_required(result: object) -> bool:
 async def add_credential(
     req: AddCredentialRequest,
     server: str = Query(...),
+    account: str = Query(DEFAULT_ACCOUNT),
     user: WebUser = Depends(require_server_access_query),
 ):
+    account = _valid_account(account)
     cm = get_config_manager()
     # Credentials are server configuration, not trading: a shared trader must not
     # overwrite the owner's exchange keys. Same line update_server/delete_server draw.
@@ -1033,7 +1101,7 @@ async def add_credential(
     client = await _get_client(cm, server)
     try:
         result = await client.accounts.add_credential(
-            account_name="master_account",
+            account_name=account,
             connector_name=req.connector_name,
             credentials=req.credentials,
         )
@@ -1056,15 +1124,17 @@ async def add_credential(
 async def delete_credential(
     connector: str,
     server: str = Query(...),
+    account: str = Query(DEFAULT_ACCOUNT),
     user: WebUser = Depends(require_server_access_query),
 ):
+    account = _valid_account(account)
     cm = get_config_manager()
     # Deleting a key kills the owner's running bots' connectivity — owner only.
     _require_owner(cm, user.id, server)
     client = await _get_client(cm, server)
     try:
         result = await client.accounts.delete_credential(
-            account_name="master_account",
+            account_name=account,
             connector_name=connector,
         )
         # Invalidate every credential-derived cache so the removed key

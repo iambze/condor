@@ -480,9 +480,16 @@ export function parseControllerPerfHistoryKey(
 export const CREDENTIALS_STALE_MS = 5 * 60 * 1000;
 
 /** The CEX credential list for a server. */
-export function credentialsQuery(server: string | null | undefined) {
+export function credentialsQuery(server: string | null | undefined, account?: string) {
+  // master_account keeps the original two-part key, so every existing reader and
+  // invalidation is unchanged; another account adds a third part, which the
+  // two-part prefix in invalidateCredentialQueries still matches.
+  const queryKey: (string | null | undefined)[] =
+    account && account !== "master_account"
+      ? ["settings-credentials", server, account]
+      : ["settings-credentials", server];
   return {
-    queryKey: ["settings-credentials", server] as ["settings-credentials", string | null | undefined],
+    queryKey,
     staleTime: CREDENTIALS_STALE_MS,
   };
 }

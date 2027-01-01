@@ -58,10 +58,13 @@ export function ConnectHyperliquid({
   server,
   onBack,
   onDone,
+  account,
 }: {
   server: string;
   onBack: () => void;
   onDone: () => void;
+  /** Hummingbot account the keys are saved to; omitted = master_account. */
+  account?: string;
 }) {
   const qc = useQueryClient();
   const [wallets, setWallets] = useState<DiscoveredWallet[]>([]);
@@ -128,7 +131,7 @@ export function ConnectHyperliquid({
       const results = await Promise.allSettled(
         entries.map(([connectorName, credentials]) =>
           api
-            .addCredential(server, { connector_name: connectorName, credentials })
+            .addCredential(server, { connector_name: connectorName, credentials }, account)
             .then((r) => {
               setSaveStatus((s) => ({ ...s, [connectorName]: "done" }));
               return r;

@@ -3447,6 +3447,13 @@ export interface PendingConfirmation {
   input?: Record<string, unknown> | null;
 }
 
+/** `&account=…` for the credential routes; empty for master_account, which the
+ *  backend defaults to, so existing URLs (and their tests) stay unchanged. */
+export const DEFAULT_ACCOUNT = "master_account";
+function accountParam(account?: string): string {
+  return account && account !== DEFAULT_ACCOUNT ? `&account=${encodeURIComponent(account)}` : "";
+}
+
 export const api = {
   getServers: () => apiFetch<ServerInfo[]>("/api/v1/servers"),
 
@@ -5272,9 +5279,22 @@ export const api = {
       { method: "DELETE" },
     ),
 
-  getCredentials: (server: string) =>
+  getCredentials: (server: string, account?: string) =>
     apiFetch<{ credentials: (CredentialInfo | string)[] }>(
-      `/api/v1/settings/credentials?server=${encodeURIComponent(server)}`,
+      `/api/v1/settings/credentials?server=${encodeURIComponent(server)}${accountParam(account)}`,
+    ),
+
+  /** Hummingbot accounts on the server, master_account first. Each holds one key
+   *  per connector, so a second wallet on the same exchange needs its own. */
+  getAccounts: (server: string) =>
+    apiFetch<{ accounts: string[] }>(
+      `/api/v1/settings/accounts?server=${encodeURIComponent(server)}`,
+    ),
+
+  createAccount: (server: string, accountName: string) =>
+    apiFetch<{ created: boolean; account_name: string }>(
+      `/api/v1/settings/accounts?server=${encodeURIComponent(server)}`,
+      { method: "POST", body: JSON.stringify({ account_name: accountName }) },
     ),
 
   getAvailableConnectors: (server: string, type?: string) => {
@@ -5294,18 +5314,19 @@ export const api = {
   addCredential: (
     server: string,
     data: { connector_name: string; credentials: Record<string, string> },
+    account?: string,
   ) =>
     apiFetch<{ added: boolean; restart_required: boolean }>(
-      `/api/v1/settings/credentials?server=${encodeURIComponent(server)}`,
+      `/api/v1/settings/credentials?server=${encodeURIComponent(server)}${accountParam(account)}`,
       {
         method: "POST",
         body: JSON.stringify(data),
       },
     ),
 
-  deleteCredential: (server: string, connector: string) =>
+  deleteCredential: (server: string, connector: string, account?: string) =>
     apiFetch<{ deleted: boolean; restart_required: boolean }>(
-      `/api/v1/settings/credentials/${encodeURIComponent(connector)}?server=${encodeURIComponent(server)}`,
+      `/api/v1/settings/credentials/${encodeURIComponent(connector)}?server=${encodeURIComponent(server)}${accountParam(account)}`,
       { method: "DELETE" },
     ),
 
