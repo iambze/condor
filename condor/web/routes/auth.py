@@ -1,9 +1,17 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel
 
-from condor.web.auth import create_jwt, get_current_user, redeem_login_token
+from condor.web.auth import (
+    _bearer_scheme,
+    create_jwt,
+    decode_jwt,
+    get_current_user,
+    redeem_login_token,
+    session_auth_time,
+)
 from condor.web.models import LoginResponse, WebUser
 from config_manager import RESERVED_PREFERENCE_KEYS, UserRole, get_config_manager
 from utils import config as app_config
@@ -113,6 +121,32 @@ async def local_login(response: Response):
         username=user.username,
         first_name=user.first_name,
         role=role.value,
+    )
+    return LoginResponse(token=token, user=user)
+
+
+@router.post("/auth/refresh", response_model=LoginResponse)
+async def refresh(
+    response: Response,
+    user: WebUser = Depends(get_current_user),
+    credentials: HTTPAuthorizationCredentials = Depends(_bearer_scheme),
+):
+    """Swap a still-valid session JWT for a fresh one (sliding session).
+
+    ``get_current_user`` has already verified the signature, the expiry and
+    that the user is still approved; the role is re-read, not copied from the
+    old claim. The login time is carried over unchanged, so the new token can
+    never outlive ``WEB_SESSION_MAX_DAYS`` after the original /web login.
+    """
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cache-Control"] = "no-store"
+    payload = decode_jwt(credentials.credentials) or {}
+    token = create_jwt(
+        user_id=user.id,
+        username=user.username,
+        first_name=user.first_name,
+        role=user.role,
+        auth_time=session_auth_time(payload),
     )
     return LoginResponse(token=token, user=user)
 

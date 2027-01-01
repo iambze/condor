@@ -16,7 +16,33 @@ from config_manager import ServerPermission, UserRole, get_config_manager
 logger = logging.getLogger(__name__)
 
 _ALGORITHM = "HS256"
-_TOKEN_EXPIRE_SECONDS = 86400  # 24 hours
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        value = float(os.getenv(name, "") or default)
+    except ValueError:
+        logger.warning("%s is not a number; using %s", name, default)
+        return default
+    return value if value > 0 else default
+
+
+# A web session is a sliding window capped by an absolute lifetime. Each JWT
+# lives WEB_SESSION_IDLE_HOURS; the dashboard swaps it for a fresh one through
+# /auth/refresh while it is in use, so only a browser left unopened for that
+# long has to run /web again. The original login time (``auth_time``) rides
+# along unchanged, and no token is ever issued past
+# auth_time + WEB_SESSION_MAX_DAYS: a stolen token cannot be kept alive for
+# ever by refreshing it. Blocking a user still takes effect on the next
+# request, because every guard re-reads the role from config.yml.
+# Read at call time, not import time, so the values always come from the
+# loaded .env.
+def session_idle_seconds() -> int:
+    return int(_env_float("WEB_SESSION_IDLE_HOURS", 168) * 3600)
+
+
+def session_max_seconds() -> int:
+    return int(_env_float("WEB_SESSION_MAX_DAYS", 30) * 86400)
 _LOGIN_TOKEN_TTL = 300  # one-time login tokens valid for 5 minutes
 
 _bearer_scheme = HTTPBearer()
@@ -46,16 +72,44 @@ def _jwt_secret() -> str:
 
 
 def create_jwt(
-    user_id: int, username: str = "", first_name: str = "", role: str = "user"
+    user_id: int,
+    username: str = "",
+    first_name: str = "",
+    role: str = "user",
+    auth_time: Optional[int] = None,
 ) -> str:
+    """Sign a session JWT.
+
+    ``auth_time`` is when the user actually logged in (via /web or local
+    login). A fresh login leaves it ``None`` (= now); a refresh passes the
+    original value through so the absolute cap keeps counting from the login.
+    """
+    now = int(time.time())
+    auth_time = now if auth_time is None else int(auth_time)
     payload = {
         "sub": str(user_id),
         "username": username,
         "first_name": first_name,
         "role": role,
-        "exp": int(time.time()) + _TOKEN_EXPIRE_SECONDS,
+        "iat": now,
+        "auth_time": auth_time,
+        "exp": min(now + session_idle_seconds(), auth_time + session_max_seconds()),
     }
     return jwt.encode(payload, _jwt_secret(), algorithm=_ALGORITHM)
+
+
+def session_auth_time(payload: dict) -> int:
+    """Login time of the session a JWT belongs to.
+
+    Tokens minted before ``auth_time`` existed lived exactly 24h, so their
+    login time is recovered from ``exp``; this lets sessions already open at
+    upgrade time roll over to refreshable ones instead of being cut.
+    """
+    if "auth_time" in payload:
+        return int(payload["auth_time"])
+    if "iat" in payload:
+        return int(payload["iat"])
+    return int(payload.get("exp", time.time())) - 86400
 
 
 def decode_jwt(token: str) -> Optional[dict]:
