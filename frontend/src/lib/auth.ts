@@ -31,6 +31,87 @@ export interface AuthState {
 
 const USER_KEY = "condor_user";
 
+// ── Sliding session ──
+//
+// The server issues JWTs that live WEB_SESSION_IDLE_HOURS (7 days by default)
+// and swaps a still-valid one for a fresh one at POST /auth/refresh, up to an
+// absolute cap counted from the /web login. The dashboard refreshes at most
+// once an hour while it is open, so a session only ends when the browser has
+// not opened the dashboard for the whole idle window (or at the cap).
+
+/** Minimum token age before it is worth swapping. */
+export const REFRESH_MIN_AGE_MS = 60 * 60 * 1000;
+/** How often an open tab checks. */
+export const REFRESH_CHECK_MS = 15 * 60 * 1000;
+/**
+ * The two WebSockets are keyed on the React `token`, so changing it reconnects
+ * them (and would cut a streaming chat answer). A refreshed token therefore
+ * goes to localStorage only — every REST call reads it from there — and the
+ * React token is swapped just when the one the sockets hold gets this close to
+ * expiring: a tab left open for days, not every hour.
+ */
+export const SOCKET_TOKEN_SWAP_MS = 24 * 60 * 60 * 1000;
+
+interface JwtClaims {
+  exp?: number;
+  iat?: number;
+}
+
+/** Decode a JWT's payload without verifying it (the server verifies). */
+export function jwtClaims(token: string | null): JwtClaims | null {
+  if (!token) return null;
+  const part = token.split(".")[1];
+  if (!part) return null;
+  try {
+    const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+    return JSON.parse(atob(padded)) as JwtClaims;
+  } catch {
+    return null;
+  }
+}
+
+/** True when `token` expires within `ms` from `now` (or cannot be read). */
+export function expiresWithin(token: string | null, ms: number, now = Date.now()): boolean {
+  const exp = jwtClaims(token)?.exp;
+  return typeof exp !== "number" || exp * 1000 - now < ms;
+}
+
+/** Old enough to refresh? Tokens without `iat` predate refresh: always. */
+export function shouldRefresh(token: string | null, now = Date.now()): boolean {
+  const claims = jwtClaims(token);
+  if (!claims) return false;
+  if (typeof claims.exp === "number" && claims.exp * 1000 <= now) return false;
+  if (typeof claims.iat !== "number") return true;
+  return now - claims.iat * 1000 >= REFRESH_MIN_AGE_MS;
+}
+
+/**
+ * Swap the stored JWT for a fresh one when it is old enough. Writes only
+ * localStorage and returns the new token, or null when nothing was done.
+ * Failures are silent: a refused token is the 401 handler's business, and a
+ * network blip is retried on the next check.
+ */
+export async function refreshSession(now = Date.now()): Promise<string | null> {
+  const current = localStorage.getItem(TOKEN_KEY);
+  if (!shouldRefresh(current, now)) return null;
+  try {
+    const res = await fetch("/api/v1/auth/refresh", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${current}` },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { token?: string };
+    // Logged out (or logged in as someone else) while the request was in
+    // flight: do not resurrect the old session.
+    if (!data.token || localStorage.getItem(TOKEN_KEY) !== current) return null;
+    localStorage.setItem(TOKEN_KEY, data.token);
+    return data.token;
+  } catch {
+    return null;
+  }
+}
+
 /** Selected Hummingbot API server. Session state: cleared on every session boundary. */
 export const SERVER_KEY = "condor_selected_server";
 
@@ -232,6 +313,31 @@ export function useAuthState(): AuthState {
     if (!token) return;
     void resolveUnauthorized({ loginLocal, logout });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keep the session sliding while the dashboard is in use.
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    const check = async () => {
+      await refreshSession();
+      if (cancelled) return;
+      const stored = localStorage.getItem(TOKEN_KEY);
+      if (stored && stored !== token && expiresWithin(token, SOCKET_TOKEN_SWAP_MS)) {
+        setToken(stored);
+      }
+    };
+    void check();
+    const id = setInterval(() => void check(), REFRESH_CHECK_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [token]);
 
   // ...and whenever a request made with it is refused later: a tab left open
   // past the token's lifetime otherwise keeps yesterday's numbers on screen
