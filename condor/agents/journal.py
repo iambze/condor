@@ -971,6 +971,7 @@ class JournalManager:
         open_count: int,
         position_size: float,
         reading: str = "ok",
+        extra: str = "",
     ) -> None:
         """Write this tick's figures, stamped with whether they are a reading.
 
@@ -997,6 +998,11 @@ class JournalManager:
         # unchanged and every snapshot ever written still parses as ``ok``.
         if reading and reading != READING_OK:
             entry += f" | reading={reading}"
+        # A display-only field (e.g. the Liquid book, ``liquid=...``). Written
+        # last and never as ``key=$``, so ``_parse_snapshot_line`` skips it and
+        # the drawdown guard keeps reading the executor figures alone.
+        if extra:
+            entry += " | " + extra.replace("|", "/").replace("\n", " ")
         self._append_bounded("Snapshots", entry, MAX_SNAPSHOT_LINES)
 
     # ------------------------------------------------------------------

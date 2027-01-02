@@ -207,6 +207,7 @@ class TickEngine:
     # harmless while nothing but a display timestamp read it, and not harmless
     # now that the risk gate and the journal snapshot do ([[CORR-750]]).
     _tick_reading: str = field(default="", init=False)
+    _liquid_field: str = field(default="", init=False)
     _last_successful_action_at: float = field(default=0.0, init=False)
     _last_error: str = field(default="", init=False)
     # The first tick's two moments, so a caller that started this run can report
@@ -1092,6 +1093,7 @@ class TickEngine:
         self._tick_reading = str(
             (executors_result.data if executors_result else {}).get("reading") or ""
         )
+        self._liquid_field = await self._read_liquid_field()
 
         # This tick obtained a reading ([[FEAT-137]]). ``ok`` only: ``empty`` is
         # a controller that answered and said nothing and ``missing`` is no
@@ -2057,6 +2059,31 @@ class TickEngine:
         except Exception:  # noqa: BLE001
             return []
 
+    async def _read_liquid_field(self) -> str:
+        """This loop's own Liquid figures, for the snapshot line (display only).
+
+        Only for a loop whose config names a ``liquid_book``: the Liquid account
+        is shared, so the book is what says which positions are this loop's.
+        Never fed to the risk gate. Empty when not configured or on any error.
+        """
+        rel = (self.config.get("liquid_book") or "").strip()
+        if not rel:
+            return ""
+        try:
+            from condor import liquid_book
+
+            from .strategy import agent_home
+
+            path = agent_home(self.strategy.agent_slug) / rel
+            name = (
+                self.config.get("liquid_strategy") or ""
+            ).strip() or self.strategy.slug
+            async with asyncio.timeout(60):
+                return await asyncio.to_thread(liquid_book.read_field, path, name)
+        except Exception:  # noqa: BLE001 - display only, never fails a tick
+            log.debug("liquid field failed", exc_info=True)
+            return "liquid=read failed"
+
     def _record_reading_snapshot(self) -> None:
         """Write this tick's performance figures, stamped with the tri-state.
 
@@ -2096,6 +2123,7 @@ class TickEngine:
             # every answer it gives, including ``empty`` and ``missing`` --
             # so absence is the one case that must not read as ``ok``.
             reading=self._tick_reading or "missing",
+            extra=self._liquid_field,
         )
 
     def _journal_refusals(self, tick_num: int) -> None:

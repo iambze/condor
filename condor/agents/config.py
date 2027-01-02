@@ -459,6 +459,16 @@ class AgentConfig(BaseModel):
         description="PnL drift since the last canvas revision that triggers a "
         "revise-your-canvas nudge",
     )
+    liquid_book: str = Field(
+        default="",
+        description="Trade book (JSON, relative to the agent folder) listing what "
+        "this loop holds on the shared Liquid paper account. When set, each "
+        "journal snapshot also shows its Liquid open/exposure/pnl (display only).",
+    )
+    liquid_strategy: str = Field(
+        default="",
+        description="Strategy name in the trade book; empty = the loop's name.",
+    )
     risk_limits: RiskLimitsConfig = Field(default_factory=RiskLimitsConfig)
     trading_requirements: TradingRequirementsConfig = Field(
         default_factory=TradingRequirementsConfig
